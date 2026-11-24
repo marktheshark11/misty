@@ -50,7 +50,23 @@ const ICON = {
   trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>', plus: '<path d="M12 5v14M5 12h14"/>',
   edit: '<path d="M4 20l1-4L16 5l3 3L8 19z"/>', reset: '<path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/>',
+  say: '<path d="M4 5h16v11H9l-5 4z"/>', eyes: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  led: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>',
+  arms: '<path d="M7 20V9a2 2 0 0 1 4 0v4M11 13V6a2 2 0 0 1 4 0v8M15 12a2 2 0 0 1 4 0v3a5 5 0 0 1-5 5H9"/>',
+  head: '<circle cx="12" cy="9" r="5"/><path d="M5 21c0-4 3-6 7-6s7 2 7 6"/>',
+  audio: '<path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7"/>', wait: '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>',
+  drive: '<path d="M12 4v16M6 10l6-6 6 6"/>', lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  undo: '<path d="M9 7L4 12l5 5M4 12h10a6 6 0 0 1 0 12"/>', skip: '<path d="M5 5l9 7-9 7zM18 5v14"/>',
+  fwd: '<path d="M5 5l7 7-7 7M13 5l7 7-7 7"/>', alert: '<path d="M12 4l9 16H3zM12 10v4M12 17v.5"/>', download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+  flag: '<path d="M6 21V4M6 5h11l-2 4 2 4H6"/>', rec: '<circle cx="12" cy="12" r="6" fill="currentColor"/>', mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  idle: '<circle cx="12" cy="12" r="8"/><path d="M9 12h6"/>', note: '<path d="M5 4h14v16H5zM8 9h8M8 13h6"/>',
 };
+const hooks = {}; // session.js plugs in here (cfg, stop, mode, visible)
+let MODE = 'setup';
+let studySettings = { drive_cap: 20 }; // refreshed from /api/study by session.js
 const icon = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICON[n]}</svg>`;
 const iconEl = n => { const s = h('span', { 'data-ic': n }); s.innerHTML = icon(n); return s; };
 
@@ -69,28 +85,36 @@ const BEH = {
 const behLabel = n => (BEH[n] ? BEH[n][0] : n.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()));
 
 // ---------- network ----------
-async function api(url, method = 'GET', body) {
-  const isRobot = url.startsWith('/misty/');
+async function api(url, method = 'GET', body, timeoutMs) {
+  const isRobot = url.startsWith('/misty/'), t0 = performance.now();
   let r;
   try {
-    r = await fetch(url, { method, headers: body !== undefined ? { 'content-type': 'application/json' } : undefined, body: body !== undefined ? JSON.stringify(body) : undefined });
+    r = await fetch(url, { method, headers: body !== undefined ? { 'content-type': 'application/json' } : undefined, body: body !== undefined ? JSON.stringify(body) : undefined, signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined });
   } catch (e) {
     if (isRobot) setRest(false);
-    throw new Error('Network error: ' + e.message);
+    throw new Error(e.name === 'TimeoutError' ? 'Timed out' : 'Network error: ' + e.message);
   }
   let j = null;
   try { j = await r.json(); } catch { /* empty body */ }
-  if (isRobot) setRest(r.status !== 502);
-  if (!r.ok) throw new Error((j && (j.error || j.message)) || `${r.status} ${r.statusText}`);
+  if (isRobot && r.status !== 409) setRest(r.ok, Math.round(performance.now() - t0)); // 409 = our own lock guard, not the robot
+  if (!r.ok) throw Object.assign(new Error((j && (j.error || j.message)) || `${r.status} ${r.statusText}`), { status: r.status, body: j });
   return j;
 }
 const post = (p, b) => api('/misty/' + p, 'POST', b ?? {});
 
-let toastT;
-function toast(msg, err) {
-  const t = $('#toast');
-  t.textContent = msg; t.dataset.err = err ? 1 : 0; t.classList.add('on');
-  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), err ? 5000 : 1800);
+// Bottom-right stack. Info toasts fade after ~2 s; errors stay until dismissed. Identical messages merge into one.
+function toast(msg, err, ms = 1800) {
+  const box = $('#toasts');
+  let t = $$('.toast', box).find(x => x.dataset.msg === msg && x.dataset.err === String(!!err));
+  if (t) { const n = +(t.dataset.n || 1) + 1; t.dataset.n = n; $('.cnt', t).textContent = ' ×' + n; clearTimeout(t._to); }
+  else {
+    const x = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Dismiss', onclick: () => t.remove() }); x.innerHTML = icon('x');
+    t = h('div', { class: 'toast', role: err ? 'alert' : 'status', 'data-msg': msg, 'data-err': String(!!err) }, h('span', { class: 'msg' }, msg, h('span', { class: 'cnt' })), x);
+    if (err) t.prepend(h('span', { class: 'i ic-a', innerHTML: icon('alert') }));
+    box.append(t);
+    while (box.children.length > 4) box.firstElementChild.remove();
+  }
+  if (!err) t._to = setTimeout(() => t.remove(), ms);
 }
 const fail = e => toast(e.message || String(e), true);
 
@@ -100,16 +124,29 @@ async function act(btn, fn) {
 }
 
 // ---------- connection chips ----------
-function chip(id, s, tip) { const c = $('#chip-' + id); c.dataset.s = s; if (tip) c.title = tip; }
-function setRest(ok) {
+function chip(id, s, tip, label) { const c = $('#chip-' + id); c.dataset.s = s; if (tip) c.title = tip; if (label != null) { const w = $('.w', c); if (w.textContent !== label) w.textContent = label; } }
+function setRest(ok, ms) {
   const was = S.restOk; S.restOk = ok;
-  chip('rest', ok ? 'ok' : 'bad', ok ? 'Robot REST reachable' : 'Robot REST unreachable');
+  chip('rest', ok ? 'ok' : 'bad', ok ? `Robot REST reachable, ${ms} ms round trip` : 'Robot REST unreachable or returned an error', ok ? (ms != null ? `Robot · ${ms} ms` : 'Robot · ok') : 'Robot · offline');
   if (ok && was === false) { loadAssets(); camKick(); }
 }
-const setWs = open => { sens.open = open; chip('ws', open ? 'ok' : 'bad', open ? 'Sensor socket open' : 'Sensor socket closed, retrying'); renderSensors(); };
+const setWs = open => { sens.open = open; renderSensors(); }; // the Events pill is the server's own pubsub link; this is the browser's sensor socket
 
 // ---------- config ----------
-const saveCfg = debounce(() => api('/api/config', 'PUT', cfg).catch(e => toast('Could not save settings: ' + e.message, true)), 600);
+// cfgBase = what the server last had, so a 409 can re-apply only the keys the user changed.
+let cfgBase = {};
+async function putCfg(retry = true) {
+  const sent = structuredClone(cfg);
+  try { cfg.version = sent.version = (await api('/api/config', 'PUT', sent)).version; cfgBase = sent; }
+  catch (e) {
+    if (e.status !== 409 || !retry || !e.body || !e.body.config) return toast('Could not save settings: ' + e.message, true);
+    const cur = e.body.config;
+    for (const k of Object.keys(cfg)) if (k !== 'version' && !same(cfg[k], cfgBase[k])) cur[k] = cfg[k];
+    cfg = cur; cfgBase = structuredClone(e.body.config); normCfg(); initFeel(); renderPhrases(); renderMacros();
+    return putCfg(false);
+  }
+}
+const saveCfg = debounce(putCfg, 600);
 
 function defaultMacros() {
   const mk = (name, hotkey, color, steps) => ({ id: uid(), name, hotkey, color, steps });
@@ -136,24 +173,36 @@ function defaultMacros() {
   ];
 }
 
-async function loadCfg() {
-  try { cfg = (await api('/api/config')) || {}; } catch (e) { cfg = {}; fail(e); }
-  if (typeof cfg !== 'object' || Array.isArray(cfg)) cfg = {};
+function normCfg() {
+  if (typeof cfg !== 'object' || !cfg || Array.isArray(cfg)) cfg = {};
+  cfg.version = Number.isInteger(cfg.version) ? cfg.version : 0;
   cfg.feel = { ...FEEL_DEFAULT, ...(cfg.feel || {}) };
   cfg.phrases = Array.isArray(cfg.phrases) ? cfg.phrases : [];
-  let seeded = false;
-  if (!Array.isArray(cfg.macros)) { cfg.macros = defaultMacros(); seeded = true; }
-  if (seeded) saveCfg();
+  if (!Array.isArray(cfg.macros)) cfg.macros = defaultMacros();
+}
+async function loadCfg() {
+  let loaded = true;
+  try { cfg = (await api('/api/config')) || {}; cfgBase = structuredClone(cfg); } catch (e) { cfg = {}; loaded = false; fail(e); }
+  const seeded = !Array.isArray(cfg.macros);
+  normCfg();
+  if (seeded && loaded) saveCfg(); // never write defaults over a config we failed to read
   initFeel(); renderPhrases(); renderMacros();
 }
 
 // ---------- STOP ----------
 function stopAll() {
   releaseAll();
+  if (hooks.stop) hooks.stop();
   if (run) run.cancel();
-  Promise.allSettled([post('drive/stop'), api('/api/behaviour/stop', 'POST', {})]).then(rs => {
-    const f = rs.find(r => r.status === 'rejected');
-    toast(f ? 'Stop: ' + f.reason.message : 'Stopped', !!f);
+  Promise.allSettled([post('drive/stop'), api('/api/behaviour/stop', 'POST', {})]).then(([d, s]) => {
+    if (hooks.stop) hooks.stop(true);
+    const bad = [];
+    if (d.status === 'rejected') bad.push('drive/stop: ' + d.reason.message);
+    if (s.status === 'rejected') bad.push('server: ' + s.reason.message);
+    else for (const [k, v] of Object.entries(s.value.results || {})) if (v !== 'ok') bad.push(`${k}: ${v}`);
+    if (bad.length && (d.status === 'rejected' || s.status === 'rejected' || !s.value.ok)) toast('STOP PROBLEM, check the robot. ' + bad.join('; '), true, 10000);
+    else if (bad.length) toast('Stopped, but cleanup failed: ' + bad.join('; '), true, 8000);
+    else toast(s.value.stopped ? `Stopped ${behLabel(s.value.stopped)}` : 'Stopped');
   });
 }
 
@@ -226,7 +275,10 @@ const headSend = throttled(() => {
   post('head', { Pitch: H.pitch, Yaw: H.yaw, Roll: H.roll, Duration: feel().headDur, Units: 'degrees' }).catch(fail);
 }, 125);
 
+const userAt = { head: 0, arms: 0 }; // last user command; sensor rehydrate backs off for a while after
 function setHead(p, final) {
+  if (locked()) return;
+  userAt.head = performance.now();
   for (const k of ['pitch', 'yaw', 'roll']) if (p[k] != null) S.head[k] = clamp(num(p[k]), ...HR[k]);
   renderHead();
   final ? headSend.now() : headSend();
@@ -264,6 +316,7 @@ function bindHead() {
 // ---------- arms / expression ----------
 const armsSend = throttled(() => post('arms/set', { LeftArmPosition: S.arms.l, RightArmPosition: S.arms.r, LeftArmVelocity: 60, RightArmVelocity: 60, Units: 'degrees' }).catch(fail), 125);
 function setArms(l, r, final = false) { // final: true = send now, false = throttled, null = UI only
+  if (final !== null) { if (locked()) return; userAt.arms = performance.now(); }
   if (l != null) S.arms.l = clamp(num(l, 90), -29, 90);
   if (r != null) S.arms.r = clamp(num(r, 90), -29, 90);
   $('#arm-l').value = S.arms.l; $('#arm-r').value = S.arms.r;
@@ -335,13 +388,13 @@ function bindSpeak() {
 const cam = { on: true, busy: false, timer: 0, url: '', blob: null };
 function camMsg(t, tag, s) { $('#cam-msg').textContent = t; const g = $('#cam-tag'); g.textContent = tag; g.dataset.s = s; }
 async function camFrame() {
-  if (!cam.on || document.hidden || cam.busy) return;
+  if (!cam.on || document.hidden || cam.busy || MODE === 'session') return;
   cam.busy = true;
   const t0 = performance.now(), ac = new AbortController(), to = setTimeout(() => ac.abort(), 5000);
   let delay = 500;
   try {
     const r = await fetch(`/misty/cameras/rgb?base64=false&width=640&height=480&_=${Date.now()}`, { signal: ac.signal });
-    setRest(r.status !== 502);
+    setRest(r.ok, Math.round(performance.now() - t0));
     if (!r.ok) {
       let m = ''; try { m = (await r.json()).error; } catch { /* not json */ }
       throw new Error(m || `Camera ${r.status}`);
@@ -349,7 +402,7 @@ async function camFrame() {
     const blob = await r.blob();
     if (!blob.type.startsWith('image')) throw new Error('Camera returned no image');
     const u = URL.createObjectURL(blob), old = cam.url;
-    $('#cam-img').src = u; cam.url = u; cam.blob = blob;
+    $('#cam-img').hidden = false; $('#cam-img').src = u; cam.url = u; cam.blob = blob;
     if (old) URL.revokeObjectURL(old);
     camMsg('', 'LIVE', 'live'); $('#cam-snap').disabled = false;
   } catch (e) {
@@ -379,6 +432,7 @@ function bindCamera() {
   });
   $('#cam-view').addEventListener('click', e => {
     if (!cam.blob) return;
+    if (locked()) return toast(`Locked: ${behLabel(S.behaviour)} is running`, true);
     const r = $('#cam-view').getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
     const ret = $('#cam-ret');
     ret.hidden = true; ret.style.left = fx * 100 + '%'; ret.style.top = fy * 100 + '%'; void ret.offsetWidth; ret.hidden = false;
@@ -390,7 +444,7 @@ function bindCamera() {
     act(e.currentTarget, async () => {
       out.hidden = false; out.dataset.s = 'loading'; out.textContent = 'Looking';
       try {
-        const j = await api('/api/describe', 'POST', {});
+        const j = await api('/api/describe', 'POST', {}, 25000);
         out.dataset.s = ''; out.textContent = j.text || 'No description returned.';
         if ($('#desc-say').checked && j.text) await speakRaw(j.text);
       } catch (err) { out.dataset.s = 'err'; out.textContent = err.message; throw err; }
@@ -431,8 +485,8 @@ function onSensor(d) {
       if (k) sens.tof[k] = (st === 0 || st == null) && typeof dist === 'number' ? dist : null;
       break;
     }
-    case 'TouchSensor': sens.touch[norm(pick(m, 'sensorPosition'))] = !!pick(m, 'isContacted'); break;
-    case 'BumpSensor': { const k = BUMP[norm(pick(m, 'sensorPosition', 'sensorId'))]; if (k) sens.bump[k] = !!pick(m, 'isContacted'); break; }
+    case 'TouchSensor': sens.touch[norm(pick(m, 'sensorPosition'))] = pick(m, 'isContacted') ? now : 0; break;
+    case 'BumpSensor': { const k = BUMP[norm(pick(m, 'sensorPosition', 'sensorId'))]; if (k) sens.bump[k] = pick(m, 'isContacted') ? now : 0; break; }
     case 'FaceRecognition': {
       const b = pick(m, 'bearing');
       if (b != null) sens.face = { bearing: num(b), elev: pick(m, 'elevation'), dist: pick(m, 'distance'), t: now };
@@ -442,16 +496,25 @@ function onSensor(d) {
       let p = pick(m, 'chargePercent'); if (typeof p === 'number') { if (p <= 1) p *= 100; setBatt(p, pick(m, 'isCharging')); }
       break;
     }
-    case 'ActuatorPosition': { const id = norm(pick(m, 'sensorId')), v = pick(m, 'value'); if (id && typeof v === 'number') sens.act[id] = v; break; }
+    case 'ActuatorPosition': { const id = norm(pick(m, 'sensorId')), v = pick(m, 'value'); if (id && typeof v === 'number') { sens.act[id] = v; rehydrate(id, v); } break; }
   }
   if (!sens.raf) sens.raf = requestAnimationFrame(() => { sens.raf = 0; renderSensors(); });
 }
 
-function setBatt(p, charging) {
-  const b = $('#batt'); b.textContent = `${charging ? '+' : ''}${Math.round(p)}%`;
-  b.title = charging ? 'Battery, charging' : 'Battery'; b.dataset.low = p < 20 && !charging ? 1 : 0;
+// Show the robot's real pose after a reload. Display only, never sends; skipped while the user is driving the controls.
+function rehydrate(id, v) {
+  const now = performance.now(), hk = { ahp: 'pitch', ahy: 'yaw', ahr: 'roll' }[id];
+  if (hk && now - userAt.head > 2000) { S.head[hk] = clamp(v, ...HR[hk]); renderHead(); }
+  const ak = { ala: 'l', ara: 'r' }[id];
+  if (ak && now - userAt.arms > 2000) { S.arms[ak] = clamp(Math.round(v), -29, 90); setArms(null, null, null); }
 }
 
+function setBatt(p, charging) {
+  const low = !charging && p < Math.max(20, studySettings.battery_min || 0);
+  chip('batt', low ? 'bad' : 'ok', charging ? 'Battery, charging' : 'Battery', `Battery ${Math.round(p)} %${charging ? ' · charging' : low ? ' · low' : ''}`);
+}
+
+const live = t => !!t && Date.now() - t < 1000; // touch/bump states expire 1 s after the last event
 function renderSensors() {
   const on = sens.open;
   $('#sens-body').dataset.off = on ? 0 : 1;
@@ -463,9 +526,9 @@ function renderSensors() {
     ln.dataset.l = d == null ? '' : d < 0.3 ? 'near' : d < 0.7 ? 'mid' : 'far';
     v.textContent = d == null ? '-' : d.toFixed(2) + ' m';
   }
-  for (const k of ['fl', 'fr', 'bl', 'br']) $('#b-' + k).classList.toggle('on', on && !!sens.bump[k]);
+  for (const k of ['fl', 'fr', 'bl', 'br']) $('#b-' + k).classList.toggle('on', on && live(sens.bump[k]));
   let anyHead = false;
-  $$('#touch li').forEach(li => { const o = on && !!sens.touch[li.dataset.k]; li.classList.toggle('on', o); if (o && li.dataset.k !== 'chin') anyHead = true; });
+  $$('#touch li').forEach(li => { const o = on && live(sens.touch[li.dataset.k]); li.classList.toggle('on', o); if (o && li.dataset.k !== 'chin') anyHead = true; });
   $('#s-head').classList.toggle('on', anyHead);
   const f = sens.face, seen = on && f && Date.now() - f.t < 2000;
   $('#k-face').textContent = seen ? `seen, bearing ${f.bearing.toFixed(0)}°${f.dist != null ? ', dist ' + (+f.dist).toFixed(0) : ''}${f.elev != null ? ', elev ' + (+f.elev).toFixed(0) + '°' : ''}` : on ? 'none (detection must be running)' : 'n/a';
@@ -479,7 +542,7 @@ let since = 0, logLines = [], behKey = '';
 async function poll() {
   try {
     const d = await api('/api/state?since=' + since);
-    chip('server', 'ok', 'Control server reachable');
+    chip('server', 'ok', 'Control server reachable', 'Server');
     if (d.misty_ip !== S.ip) {
       S.ip = d.misty_ip || ''; $('#ip').textContent = S.ip || 'no address';
       const old = sens.ws; sens.ws = null; if (old) old.close();
@@ -495,7 +558,7 @@ async function poll() {
       since = d.next;
       if (d.log && d.log.length) appendLog(d.log);
     }
-  } catch (e) { chip('server', 'bad', 'Control server unreachable: ' + e.message); }
+  } catch (e) { chip('server', 'bad', 'Control server unreachable: ' + e.message, 'Server · offline'); }
   setTimeout(poll, 1000);
 }
 
@@ -511,10 +574,10 @@ function renderLog() {
 }
 
 function renderLock() {
-  const lock = $('#drive-lock'), st = $('#stick');
-  lock.hidden = !locked();
-  if (locked()) lock.textContent = `Manual drive is off while "${behLabel(S.behaviour)}" runs. STOP still works.`;
-  st.setAttribute('aria-disabled', locked());
+  const on = locked();
+  for (const el of $$('[data-lock]')) { el.hidden = !on; if (on) el.textContent = `Locked: ${behLabel(S.behaviour)} is running`; }
+  for (const el of $$('#stick, #pad')) el.setAttribute('aria-disabled', on);
+  for (const el of $$('#roll, #head-centre, #arm-l, #arm-r, #wave')) el.disabled = on;
 }
 function renderBehaviours() {
   $('#beh-state').textContent = S.behaviour ? 'running: ' + behLabel(S.behaviour) : 'idle';
@@ -617,20 +680,28 @@ function bindTuning() {
 // ---------- macros ----------
 let run = null;
 const macros = () => cfg.macros || [];
-const STEP_TYPES = [['say', 'Say'], ['eyes', 'Eyes'], ['led', 'LED'], ['arms', 'Arms'], ['head', 'Head'], ['audio', 'Audio'], ['wait', 'Wait']];
-const defStep = t => ({ say: { type: t, text: '' }, eyes: { type: t, name: '' }, led: { type: t, color: '#ffffff' }, arms: { type: t, left: 90, right: 90 }, head: { type: t, pitch: 0, yaw: 0, roll: 0 }, audio: { type: t, name: '' }, wait: { type: t, seconds: 1 } })[t];
+const STEP_TYPES = [['say', 'Say'], ['eyes', 'Eyes'], ['led', 'LED'], ['arms', 'Arms'], ['head', 'Head'], ['drive', 'Drive'], ['audio', 'Audio'], ['wait', 'Wait']];
+const MOTION = ['arms', 'head', 'drive'];
+const defStep = t => ({ say: { type: t, text: '' }, eyes: { type: t, name: '' }, led: { type: t, color: '#ffffff' }, arms: { type: t, left: 90, right: 90 }, head: { type: t, pitch: 0, yaw: 0, roll: 0 }, drive: { type: t, linear: 0, angular: 0, ms: 1000 }, audio: { type: t, name: '' }, wait: { type: t, seconds: 1 } })[t];
 
 async function execStep(s) {
   switch (s.type) {
     case 'say': if (s.text) await speakRaw(s.text); break;
     case 'eyes': if (s.name) await showEyes(s.name); break;
     case 'led': { const c = String(s.color || '#000000'); $('#led').value = c; $('#led-out').textContent = c; await sendLed(c); break; }
-    case 'arms': setArms(num(s.left, 90), num(s.right, 90), true); break;
-    case 'head': setHead({ pitch: num(s.pitch), yaw: num(s.yaw), roll: num(s.roll) }, true); break;
+    case 'arms': if (locked()) throw new Error('Locked: behaviour started mid-action'); setArms(num(s.left, 90), num(s.right, 90), true); break;
+    case 'head': if (locked()) throw new Error('Locked: behaviour started mid-action'); setHead({ pitch: num(s.pitch), yaw: num(s.yaw), roll: num(s.roll) }, true); break;
     case 'audio': if (s.name) await post('audio/play', { FileName: s.name }); break;
+    case 'drive': {
+      if (locked()) throw new Error('Locked: behaviour started mid-action');
+      const cap = studySettings.drive_cap || 20, c = v => clamp(num(v), -cap, cap);
+      await post('drive/time', { LinearVelocity: c(s.linear), AngularVelocity: c(s.angular), TimeMs: clamp(num(s.ms), 0, 10000) });
+      break;
+    }
   }
 }
 async function runMacro(m) {
+  if (locked() && m.steps.some(s => MOTION.includes(s.type))) return toast(`Locked: ${behLabel(S.behaviour)} is running, so arm, head and drive steps are refused`, true);
   if (run) run.cancel();
   const r = run = { id: m.id, stop: false, cancel() { this.stop = true; this.wake && this.wake(); } };
   renderMacros();
@@ -638,7 +709,10 @@ async function runMacro(m) {
     for (const s of m.steps) {
       if (r.stop) break;
       if (s.type === 'wait') await new Promise(res => { const t = setTimeout(res, Math.max(0, num(s.seconds)) * 1000); r.wake = () => { clearTimeout(t); res(); }; });
-      else { try { await execStep(s); } catch (e) { fail(e); } }
+      else {
+        try { await execStep(s); } catch (e) { fail(e); }
+        if (s.type === 'drive' && !r.stop) await new Promise(res => { const t = setTimeout(res, clamp(num(s.ms), 0, 10000)); r.wake = () => { clearTimeout(t); res(); }; });
+      }
     }
   } finally { if (run === r) run = null; renderMacros(); }
 }
@@ -650,7 +724,8 @@ function renderMacros() {
     const ed = h('button', { type: 'button', class: 'edit icon-btn', 'aria-label': 'Edit ' + m.name, onclick: () => openEditor(m) }); ed.innerHTML = icon('edit');
     return h('div', { class: 'macro', 'data-run': run && run.id === m.id ? 1 : 0, style: m.color ? `--mc:${m.color}` : null }, go, ed);
   }));
-  if (!macros().length) box.append(h('p', { class: 'none' }, 'No actions yet. Use New to build one from speech, eyes, LED, arm, head and audio steps.'));
+  if (!macros().length) box.append(h('p', { class: 'none' }, 'No cues yet. Use New to build one from speech, eyes, LED, arm, head, drive, audio and wait steps.'));
+  if (hooks.cfg) hooks.cfg();
 }
 
 let ed = null;
@@ -673,6 +748,7 @@ function renderSteps() {
     if (s.type === 'arms') f.append(mkNum(s, 'left', 'L', -29, 90, 1), mkNum(s, 'right', 'R', -29, 90, 1));
     if (s.type === 'head') f.append(mkNum(s, 'pitch', 'P', -40, 26, 1), mkNum(s, 'yaw', 'Y', -81, 81, 1), mkNum(s, 'roll', 'R', -40, 40, 1));
     if (s.type === 'wait') f.append(mkNum(s, 'seconds', 'Seconds', 0, 60, 0.1));
+    if (s.type === 'drive') f.append(mkNum(s, 'linear', 'Lin %', -100, 100, 1), mkNum(s, 'angular', 'Ang %', -100, 100, 1), mkNum(s, 'ms', 'ms', 0, 10000, 50));
     const sel = h('select', { 'aria-label': 'Step type', onchange: e => { ed.steps[i] = defStep(e.target.value); renderSteps(); } }, STEP_TYPES.map(([v, l]) => h('option', { value: v, selected: v === s.type }, l)));
     const b = (ic, label, fn, dis) => { const x = h('button', { type: 'button', class: 'icon-btn', 'aria-label': label, title: label, disabled: dis, onclick: fn }); x.innerHTML = icon(ic); return x; };
     return h('li', { class: 'step' }, sel, f, h('div', { class: 'btns' }, b('up', 'Move up', () => swap(i, i - 1), i === 0), b('down', 'Move down', () => swap(i, i + 1), i === ed.steps.length - 1), b('x', 'Remove step', () => { ed.steps.splice(i, 1); renderSteps(); })));
@@ -684,12 +760,14 @@ function validateEd() {
   if (key) {
     if (!/^[a-z0-9]$/.test(key)) return 'Hotkey must be a single letter or digit.';
     if ('wasd'.includes(key)) return 'W, A, S and D are used for driving. Pick another hotkey.';
+    if ('pn'.includes(key)) return 'P (pause) and N (fire next) are session keys. Pick another hotkey.';
     const clash = macros().find(m => m.hotkey === key && m.id !== ed.id);
     if (clash) return `"${key.toUpperCase()}" is already used by "${clash.name}".`;
   }
   for (const [i, s] of ed.steps.entries()) {
-    const bad = ['left', 'right', 'pitch', 'yaw', 'roll', 'seconds'].find(k => k in s && !Number.isFinite(s[k]));
+    const bad = ['left', 'right', 'pitch', 'yaw', 'roll', 'seconds', 'linear', 'angular', 'ms'].find(k => k in s && !Number.isFinite(s[k]));
     if (bad) return `Step ${i + 1}: "${bad}" needs a number.`;
+    if (s.type === 'drive' && (Math.abs(s.linear) > 100 || Math.abs(s.angular) > 100 || s.ms < 0 || s.ms > 10000)) return `Step ${i + 1}: drive speeds are -100 to 100 %, time 0 to 10000 ms.`;
   }
   return '';
 }
@@ -736,6 +814,7 @@ addEventListener('keydown', e => {
   if (typing(e.target)) return;
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) stopAll(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (MODE === 'session') { if (hooks.key && hooks.key(e)) e.preventDefault(); return; } // no driving from the keyboard while a session runs
   if (e.code in KEYMAP) {
     if (e.code.startsWith('Arrow')) e.preventDefault();
     if (!e.repeat) { drive.keys.add(e.code); driveTick(); }
@@ -746,8 +825,40 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { if (drive.keys.delete(e.code)) driveTick(); });
 addEventListener('blur', releaseAll);
-document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); else camKick(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); else camKick(); if (hooks.visible) hooks.visible(); });
 document.addEventListener('pointerup', e => { if (e.target.matches && e.target.matches('input[type=range]')) e.target.blur(); }); // hand WASD back after a slider drag
+
+// ---------- theme and mode ----------
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+};
+const effTheme = () => document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+function paintTheme() {
+  const dark = effTheme() === 'dark', b = $('#theme');
+  b.innerHTML = icon(dark ? 'sun' : 'moon'); b.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme'); b.title = b.getAttribute('aria-label');
+}
+function setMode(m, remember = true) {
+  if (m !== 'setup' && m !== 'session') return;
+  MODE = m; releaseAll();
+  document.body.dataset.mode = m;
+  $('#view-setup').hidden = m !== 'setup'; $('#view-session').hidden = m !== 'session';
+  for (const b of $$('#mode button')) { b.setAttribute('aria-checked', b.dataset.mode === m); b.tabIndex = b.dataset.mode === m ? 0 : -1; }
+  $('#mode').dataset.mode = m;
+  if (remember) store.set('misty-mode', m);
+  if (m === 'setup') camKick();
+  if (hooks.mode) hooks.mode(m);
+}
+function bindShell() {
+  $('#theme').addEventListener('click', () => { const t = effTheme() === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; store.set('misty-theme', t); paintTheme(); });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paintTheme);
+  const seg = $('#mode');
+  seg.addEventListener('click', e => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); });
+  seg.addEventListener('keydown', e => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    e.preventDefault(); const to = MODE === 'setup' ? 'session' : 'setup'; setMode(to); $(`#mode button[data-mode=${to}]`).focus();
+  });
+}
 
 // ---------- boot ----------
 async function pollBattery() {
@@ -762,6 +873,7 @@ async function pingRobot() {
 $$('[data-ic]').forEach(e => { e.innerHTML = icon(e.dataset.ic); });
 $('#stop').addEventListener('click', stopAll);
 $('#log-clear').addEventListener('click', () => { logLines = []; renderLog(); });
+bindShell(); paintTheme(); setMode(store.get('misty-mode') === 'session' ? 'session' : 'setup', false);
 bindStick(); bindHead(); bindExpression(); bindSpeak(); bindCamera(); bindTuning(); bindEditor();
 setArms(90, 90, null); renderHead(); renderSensors(); renderLock();
 setInterval(driveTick, 125);

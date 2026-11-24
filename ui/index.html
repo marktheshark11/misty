@@ -6,7 +6,9 @@
 <meta name="color-scheme" content="light dark">
 <title>Misty Console</title>
 <link rel="stylesheet" href="/ui/style.css">
+<script>try { const t = localStorage.getItem('misty-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) { /* storage blocked */ }</script>
 <script src="/ui/app.js" defer></script>
+<script src="/ui/session.js" defer></script>
 </head>
 <body>
 
@@ -16,12 +18,22 @@
     <span class="name">Misty</span>
     <span class="mono ip" id="ip" title="Robot address">no address</span>
   </div>
-  <div class="status" aria-label="Connection status">
-    <span class="chip" id="chip-server" data-s="unknown" title="This control server"><i></i>Server</span>
-    <span class="chip" id="chip-rest" data-s="unknown" title="Robot REST API"><i></i>Robot</span>
-    <span class="chip" id="chip-ws" data-s="unknown" title="Direct sensor socket"><i></i>Sensors</span>
-    <span class="batt mono" id="batt" title="Battery">Battery n/a</span>
+  <div class="seg" id="mode" role="radiogroup" aria-label="Mode" data-mode="setup">
+    <span class="glide" aria-hidden="true"></span>
+    <button type="button" role="radio" aria-checked="true" data-mode="setup" tabindex="-1">Setup</button>
+    <button type="button" role="radio" aria-checked="false" data-mode="session" tabindex="-1">Session</button>
   </div>
+  <div class="status" aria-label="Status">
+    <span class="chip" id="chip-server" data-s="unknown" title="This control server"><i></i><span class="w">Server</span></span>
+    <span class="chip" id="chip-rest" data-s="unknown" title="Robot REST API"><i></i><span class="w">Robot</span></span>
+    <span class="chip" id="chip-events" data-s="unknown" title="Server link to Misty's event stream (speech end, bump, distance)"><i></i><span class="w">Events</span></span>
+    <span class="chip" id="chip-recm" data-s="off" title="Misty audio and video recording"><i></i><span class="w">Rec Misty · off</span></span>
+    <span class="chip chip-mic" id="chip-mic" data-s="off" role="meter" aria-label="Misty microphone level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60" aria-valuetext="Mic off" title="Misty microphone level"><i></i><span class="w">Mic · off</span><span class="mm" aria-hidden="true"><span class="mm-f"></span><span class="mm-p"></span></span></span>
+    <span class="chip" id="chip-recl" data-s="off" title="Laptop camera and microphone recording"><i></i><span class="w">Rec Laptop · off</span></span>
+    <span class="chip" id="chip-batt" data-s="unknown" title="Battery"><i></i><span class="w">Battery · n/a</span></span>
+  </div>
+  <div class="clock" id="clock" title="Time since puzzle start"><span class="lbl">Puzzle</span> <span class="mono" id="clock-t">--:--</span></div>
+  <button type="button" class="icon-btn theme" id="theme" aria-label="Switch theme"></button>
   <button class="stop" id="stop" type="button" aria-label="Stop everything (Space or Escape)">
     <span data-ic="stop"></span>
     <span>STOP</span>
@@ -29,7 +41,7 @@
   </button>
 </header>
 
-<main class="grid">
+<main class="grid" id="view-setup">
 
   <section class="panel cam" aria-labelledby="h-cam">
     <header>
@@ -40,12 +52,13 @@
       </div>
     </header>
     <div class="viewport" id="cam-view">
-      <img id="cam-img" alt="Live camera frame from Misty" draggable="false">
+      <img id="cam-img" hidden src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Live camera frame from Misty" draggable="false">
       <span class="tag" id="cam-tag" data-s="wait">Connecting</span>
       <div class="overlay" id="cam-msg">Waiting for the first frame</div>
       <span class="reticle" id="cam-ret" hidden></span>
     </div>
     <p class="hint">Click the picture to turn the head toward that point.</p>
+    <p class="lock" data-lock hidden></p>
     <div class="describe">
       <div class="row">
         <button type="button" id="desc-btn" class="primary"><span data-ic="eye"></span>What do you see?</button>
@@ -64,7 +77,7 @@
       <div class="ring"></div><div class="nub" id="nub"></div>
     </div>
     <p class="hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows. Release to stop.</p>
-    <p class="lock" id="drive-lock" hidden></p>
+    <p class="lock" data-lock hidden></p>
   </section>
 
   <section class="panel head" aria-labelledby="h-head">
@@ -81,6 +94,7 @@
       <output id="roll-out" class="mono" for="roll">0&deg;</output>
     </label>
     <p class="hint mono" id="head-read">yaw 0&deg; pitch 0&deg;</p>
+    <p class="lock" data-lock hidden></p>
   </section>
 
   <section class="panel arms" aria-labelledby="h-arms">
@@ -91,6 +105,7 @@
     <label class="field"><span>Left</span><input type="range" id="arm-l" min="-29" max="90" step="1" value="90"><output class="mono" id="arm-l-out" for="arm-l">90&deg;</output></label>
     <label class="field"><span>Right</span><input type="range" id="arm-r" min="-29" max="90" step="1" value="90"><output class="mono" id="arm-r-out" for="arm-r">90&deg;</output></label>
     <p class="hint">Left end is up (-29), right end is down (90).</p>
+    <p class="lock" data-lock hidden></p>
   </section>
 
   <section class="panel expr" aria-labelledby="h-expr">
@@ -156,8 +171,9 @@
   </section>
 
   <section class="panel actions" aria-labelledby="h-act">
-    <header><h2 id="h-act">Custom actions</h2><button type="button" id="macro-new" class="sm"><span data-ic="plus"></span>New</button></header>
+    <header><h2 id="h-act">Cues</h2><button type="button" id="macro-new" class="sm"><span data-ic="plus"></span>New</button></header>
     <div class="macros" id="macros"></div>
+    <p class="hint">Cues are also the session cue library. Hotkeys fire them in Session mode.</p>
   </section>
 
   <section class="panel feel" aria-labelledby="h-feel">
@@ -166,6 +182,47 @@
     <label class="field"><span>Turn</span><input type="range" id="f-turn" min="10" max="100" step="5"><output class="mono" id="f-turn-out" for="f-turn"></output></label>
     <label class="field"><span>Head</span><input type="range" id="f-head" min="0.1" max="2" step="0.1"><output class="mono" id="f-head-out" for="f-head"></output></label>
     <p class="hint">Max speed in percent, head move time in seconds. Applied immediately.</p>
+  </section>
+
+  <section class="panel tle" aria-labelledby="h-tle">
+    <header>
+      <h2 id="h-tle">Timelines</h2>
+      <span class="readout" id="tle-state"></span>
+    </header>
+    <div class="row">
+      <label class="grow"><span class="sr">Timeline</span><select id="tle-pick"></select></label>
+      <button type="button" class="sm" id="tle-new"><span data-ic="plus"></span>New</button>
+    </div>
+    <div class="row" id="tle-namebar" hidden>
+      <label class="grow"><span class="sr">New timeline name</span><input type="text" id="tle-name" placeholder="Name, e.g. condition-a" maxlength="40" autocomplete="off"></label>
+      <button type="button" class="sm" id="tle-create">Create</button>
+      <button type="button" class="sm ghost" id="tle-cancelnew">Cancel</button>
+    </div>
+    <div class="tle-head" aria-hidden="true"><span>At (mm:ss)</span><span>Cue</span><span>Note</span><span></span></div>
+    <ol class="tle-rows" id="tle-rows"></ol>
+    <p class="err" id="tle-err" role="alert" hidden></p>
+    <div class="row">
+      <button type="button" class="sm" id="tle-add"><span data-ic="plus"></span>Add entry</button>
+      <button type="button" class="sm ghost" id="tle-sort">Sort by time</button>
+      <span class="grow"></span>
+      <button type="button" class="sm" id="tle-revert" disabled>Revert</button>
+      <button type="button" class="primary sm" id="tle-save" disabled>Save timeline</button>
+    </div>
+  </section>
+
+  <section class="panel sset" aria-labelledby="h-sset">
+    <header><h2 id="h-sset">Study settings</h2></header>
+    <h3>Response codes</h3>
+    <ol class="rc-rows" id="rc-rows"></ol>
+    <div class="row"><button type="button" class="sm" id="rc-add"><span data-ic="plus"></span>Add code</button><span class="hint">2 to 9 codes, keys 1 to 9.</span></div>
+    <h3>Milestones</h3>
+    <ol class="rc-rows" id="ms-rows"></ol>
+    <div class="row"><button type="button" class="sm" id="ms-add"><span data-ic="plus"></span>Add milestone</button><span class="hint">The first one starts the timeline.</span></div>
+    <label class="field"><span>Battery min</span><input type="number" id="ss-batt" min="0" max="100" step="1"><output class="mono">%</output></label>
+    <label class="field"><span>Drive cap</span><input type="number" id="ss-cap" min="1" max="100" step="1"><output class="mono">%</output></label>
+    <p class="hint">Battery minimum is the pre-flight pass level. Drive cap limits cue and manual drive speed while a session is active.</p>
+    <p class="err" id="ss-err" role="alert" hidden></p>
+    <div class="row"><span class="grow"></span><button type="button" class="primary sm" id="ss-save">Save settings</button></div>
   </section>
 
   <details class="panel tuning" id="tuning">
@@ -182,6 +239,8 @@
     </div>
   </details>
 </main>
+
+<main class="session" id="view-session" hidden aria-label="Session"></main>
 
 <dialog id="dlg" aria-labelledby="dlg-title">
   <form method="dialog" id="ed-form" novalidate>
@@ -209,8 +268,20 @@
   </form>
 </dialog>
 
+<dialog id="ask" aria-labelledby="ask-title">
+  <form method="dialog" id="ask-form">
+    <header class="dlg-h"><h2 id="ask-title">Confirm</h2></header>
+    <div class="dlg-b">
+      <p id="ask-body" class="ask-body"></p>
+      <label id="ask-field" hidden><span id="ask-label">Reason</span><textarea id="ask-input" rows="3"></textarea></label>
+      <p class="err" id="ask-err" role="alert" hidden></p>
+    </div>
+    <footer class="dlg-f"><span class="grow"></span><button type="button" id="ask-cancel">Cancel</button><button type="submit" class="primary" id="ask-ok">OK</button></footer>
+  </form>
+</dialog>
+
 <datalist id="dl-images"></datalist>
 <datalist id="dl-audio"></datalist>
-<div id="toast" role="status" aria-live="polite"></div>
+<div id="toasts" aria-live="polite"></div>
 </body>
 </html>
