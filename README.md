@@ -50,6 +50,23 @@ $env:OLLAMA_HOST = "http://127.0.0.1:11434"
 $env:OLLAMA_MODEL = "qwen2.5vl:3b"
 ```
 
+## Control panel
+
+A local browser panel to start/stop the behaviours, tune the `approach_face.py` settings and drive Misty by hand. With `MISTY_IP` set as in section 2 and the virtual environment active:
+
+```powershell
+python .\server.py
+```
+
+Then open <http://127.0.0.1:8000> (the server only listens on this PC). To try it without a robot, run a stub in one window and point the server at it in another:
+
+```powershell
+python .\fake_misty.py
+$env:MISTY_IP = "127.0.0.1:8001"; python .\server.py
+```
+
+(macOS/Linux: `python fake_misty.py` then `MISTY_IP=127.0.0.1:8001 python server.py`.) The first run on the real robot should be supervised with the floor clear.
+
 ## Project files
 
 - `main.py` is the entry point for on-board face detection, and holds the scanning, approach, greeting, and cleanup loop that both versions run.
@@ -57,6 +74,7 @@ $env:OLLAMA_MODEL = "qwen2.5vl:3b"
 - `remote_approach.py` feeds the PC's face tracker into the approach logic in place of Misty's face events.
 - `person_photo.py` marks and crops the tracked person for the compliment, and saves both pictures in `recent_images/`.
 - `face_session.py`, `face_tracker.py`, `misty_stream.py`, and `face_models.py` stream Misty's camera to this PC, detect faces, and keep the lock on one person.
+- `server.py` and `ui/` are the local control panel; `fake_misty.py` is a stub robot for trying it without Misty.
 - `head_check.py` is a diagnostic that tests whether Misty's head responds to commands.
 - `greeting.py` handles the first spoken line, photo capture and analysis during approach, the arrival greeting and compliment, and the petting interaction.
 - `approach_face.py` handles face tracking and distance control. Adjust its tuning values near the top if needed.
