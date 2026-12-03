@@ -1,14 +1,4 @@
-"""Diagnose why Misty's head doesn't follow: run this once and paste the output.
 
-Tests, in order (about 30 seconds; watch Misty's head):
-  1. Are head-position (ActuatorPosition) events arriving?
-  2. Does the SDK's own move_head (lowercase keys, duration) move the head?
-  3. Lowercase keys with velocity (what face tracking sends now).
-  4. Capitalized keys with velocity (what face tracking sent before).
-  5. Rapid retargeting at ~12 commands/second (how face tracking drives the head).
-  6. The same rapid retargeting at ~3 commands/second.
-  7. Optional (--with-stream): repeat test 3 while Misty's video stream is running.
-"""
 
 from __future__ import annotations
 
@@ -20,20 +10,14 @@ import requests
 from mistyPy.Events import Events
 from mistyPy.Robot import Robot
 
+from face_utils import NEUTRAL_PITCH
+from face_utils import get_property as _get
 from settings import MISTY_IP, STREAM_BITRATE, STREAM_FPS, STREAM_HEIGHT, STREAM_PORT, STREAM_WIDTH
 
-NEUTRAL_PITCH = -15
 lock = threading.Lock()
 latest = {}      # axis -> (time, value)
 counts = {}      # sensorId -> number of messages
 first_message = []
-
-
-def _get(data, name):
-    if not isinstance(data, dict):
-        return None
-    wanted = name.casefold()
-    return next((v for k, v in data.items() if k.casefold() == wanted), None)
 
 
 def on_actuator(event):
