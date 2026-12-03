@@ -52,6 +52,7 @@ $env:OLLAMA_MODEL = "qwen2.5vl:3b"
 
 ## Project files
 
+- `state_machine.md` shows the interaction states and transitions.
 - `main.py` is the entry point for on-board face detection, and holds the scanning, approach, greeting, and cleanup loop that both versions run.
 - `main_remote.py` is the entry point for face detection on this PC.
 - `remote_approach.py` feeds the PC's face tracker into the approach logic in place of Misty's face events.
