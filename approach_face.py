@@ -1,5 +1,7 @@
 """Turn toward a face and use its camera distance estimate to approach."""
 
+import json
+import os
 import threading
 import time
 
@@ -28,6 +30,15 @@ PITCH_LIMITS = (-40, 25)
 FACE_LOST_AFTER = 1.0   # stop the wheels after this long without a face event
 DISTANCE_LOG_EVERY = 2.0
 LOOP_PERIOD = 0.15
+
+# Overrides written by the control panel (server.py); missing/invalid file = defaults.
+try:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "knobs.json")) as _f:
+        for _k, _v in json.load(_f).items():
+            if _k.isupper() and _k in globals() and not callable(globals()[_k]):
+                globals()[_k] = tuple(_v) if isinstance(globals()[_k], tuple) else _v
+except Exception:
+    pass
 
 
 def smooth_distance(metres, previous=None):

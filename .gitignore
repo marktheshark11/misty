@@ -15,3 +15,10 @@ recent_images/
 
 # Downloaded face models
 models/
+
+# Control panel state
+knobs.json
+ui_config.json
+
+# Research sessions
+sessions/

@@ -50,6 +50,80 @@ $env:OLLAMA_HOST = "http://127.0.0.1:11434"
 $env:OLLAMA_MODEL = "qwen2.5vl:3b"
 ```
 
+## Control panel
+
+A local browser panel to start/stop the behaviours, tune the `approach_face.py` settings and drive Misty by hand. With `MISTY_IP` set as in section 2 and the virtual environment active:
+
+```powershell
+python .\server.py
+```
+
+Then open <http://127.0.0.1:8000> (the server only listens on this PC). To try it without a robot, run a stub in one window and point the server at it in another:
+
+```powershell
+python .\fake_misty.py
+$env:MISTY_IP = "127.0.0.1:8001"; python .\server.py
+```
+
+(macOS/Linux: `python fake_misty.py` then `MISTY_IP=127.0.0.1:8001 python server.py`.) The first run on the real robot should be supervised with the floor clear.
+
+### Running a study session
+
+The header switches between Setup and Session mode. Setup builds what a session uses; Session runs it.
+
+Setup mode:
+
+- Under Cues, press New to build a cue from steps: Say, Eyes, LED, Arms, Head, Drive, Audio and Wait. A cue can have a hotkey for use in Session mode.
+- Under Timelines, create one timeline per condition. Add entries with Add entry: each is a time (mm:ss after puzzle start) and a cue. Press Save timeline.
+- Under Study settings, set the response codes (2 to 9 codes, keys 1 to 9), the milestones (the first one starts the timeline), the battery minimum for pre-flight and the drive cap, then Save settings.
+
+Session mode:
+
+- Press Run checks under Pre-flight checks. They cover the robot, battery (at or above the battery minimum), volume (set with the slider after the panel starts), the event stream, sensor readings, disk space (at least 2 GB free), a short Misty recording test, and the laptop camera and microphone if laptop recording is on.
+- Start anyway asks for a reason, which is written to the session log.
+- Enter the participant ID and condition, pick a timeline, and press Start session. The timeline starts when Puzzle start is pressed.
+
+During the session:
+
+- Cue hotkeys, or clicking a cue, queue it. Shift with the hotkey or click interrupts the running cue.
+- Keys 1 to 9 log a response code against the running cue, or the last one. Undo within 5 s removes the mark from the exports; it stays in the log.
+- P pauses or resumes the timeline. N fires the next entry now. Push back +10 s or +30 s delays the remaining entries. Jump here skips the pending entries before one.
+
+Override and re-entry:
+
+- STOP, or Space or Esc, stops the robot, cancels the running cue, clears the queue and pauses the timeline. The session, the recordings and the puzzle clock keep going. A bump, or an object within 30 cm in front while driving, does the same.
+- Then choose Continue [C], Re-run interrupted [R], Skip it [K] or Re-queue held [Q]. Manual cues cleared by STOP are held until re-queued.
+- Time spent paused shifts the later timeline entries.
+
+Data is written to `sessions/<participant>_<timestamp>/`:
+
+- `events.jsonl` is the event log. It is appended and fsynced line by line, so it survives a crash.
+- `meta.json` holds the participant, condition, timeline and start and end times.
+- `misty.mp4` and `laptop.webm` are the recordings. `laptop-2.webm` and so on are written if the laptop recording restarts.
+- `events.csv` and `cues.csv` are written when you press End session. `cues.csv` has one row per cue: its fired, start and end times on the puzzle clock, `duration_s`, `end_status`, `speech_end`, and the last mark that was not undone (`mark_label`, `mark_latency_s`, `mark_during_cue`), with `marks_count` for how many there were.
+
+Misty events: the panel logs what happens to Misty as `sensor` events in `events.jsonl`: feet (bump sensors) pressed and released, with duration; head and chin touch; faces seen and lost (only while a behaviour has Misty's face detection on; the panel never turns it on); obstacles within 30 cm of the front sensors, clear above 40 cm; battery charging, unplugged or low; and drops of the event link to Misty. In Session mode they show live as a time track and a recent-events list, and in the post-session overview. End session also writes `sensors.csv`, one row per press or episode, with the columns `sensor`, `part`, `action`, `start_t_puzzle`, `end_t_puzzle`, `duration_s`, `last_cue`, `last_cue_fire_id`, `since_last_cue_end_s` and `during_cue`, where the last-cue columns give the nearest preceding cue as context, not an interpretation.
+
+If the server or the laptop crashes mid-session, restart the server, open the panel and choose Resume session. The timeline comes back paused.
+
+```powershell
+python .\server.py
+```
+
+Audio:
+
+- The header has a Mic pill with Misty's live level from -60 to 0 dB, a peak tick and the words quiet, ok or loud. "· N drops" appears after dropouts.
+- Pre-flight has "Misty mic", which records 5 s while you speak and fails when the peak is below -30 dBFS (too quiet), above -1 dBFS (clipping) or there are dropouts, with advice. "On-robot audio" checks that Misty can record on the robot.
+- "Also record audio on Misty (no Wi-Fi dropouts)" is under Record Misty. Misty records in 5-minute parts (`misty_onboard_N.wav`); each part is copied to the session folder and deleted from Misty at End session.
+- The Sound lane on the Misty events timeline shows the loudness envelope, dropout badges and on-robot part boundaries. Dropouts are also logged in `events.jsonl` as `recording` events with action `dropout`.
+- `misty.mp4` is the raw video and audio as Misty sent them, never changed.
+- `misty_voice.m4a` is the live-cleaned audio: rumble filter, levels evened out, limiter.
+- `audio_levels.csv` has `t_s`, `rms_db` and `peak_db` at 4 Hz.
+- `misty_clean.mp4` is made by "Clean up audio" (progress shown): noise reduction, loudness normalised to -16 LUFS, using the on-robot copy when present.
+- The Audio card on the post-session summary and under Recent sessions → Overview lists these files with downloads.
+
+Limits: Misty recording and `main_remote.py` cannot run at the same time, because both use Misty's camera stream. The panel plays no sounds itself; audio steps and the Play button use Misty's speaker.
+
 ## Project files
 
 - `state_machine.md` shows the interaction states and transitions.
@@ -58,6 +132,7 @@ $env:OLLAMA_MODEL = "qwen2.5vl:3b"
 - `remote_approach.py` feeds the PC's face tracker into the approach logic in place of Misty's face events.
 - `person_photo.py` marks and crops the tracked person for the compliment, and saves both pictures in `recent_images/`.
 - `face_session.py`, `face_tracker.py`, `misty_stream.py`, and `face_models.py` stream Misty's camera to this PC, detect faces, and keep the lock on one person.
+- `server.py` and `ui/` are the local control panel; `fake_misty.py` is a stub robot for trying it without Misty.
 - `head_check.py` is a diagnostic that tests whether Misty's head responds to commands.
 - `greeting.py` handles the first spoken line, photo capture and analysis during approach, the arrival greeting and compliment, and the petting interaction.
 - `approach_face.py` handles face tracking and distance control. Adjust its tuning values near the top if needed.
