@@ -79,6 +79,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font: .8125rem/1.45
 .seg { position: relative; display: inline-grid; grid-template-columns: 1fr 1fr; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }
 .seg .glide { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 7px; background: var(--raise); box-shadow: var(--sh), 0 0 0 1px var(--line2); transition: transform 160ms var(--ease); }
 .seg[data-mode="session"] .glide { transform: translateX(100%); }
+.seg-mode { width: fit-content; }
+.seg-mode[data-val="not_personal"] .glide { transform: translateX(100%); }
+.seg-mode button { padding: 0 14px; white-space: nowrap; }
 .seg button { position: relative; z-index: 1; height: 28px; padding: 0 18px; border: 0; background: transparent; box-shadow: none; color: var(--mute); border-radius: 7px; transition: color 160ms; }
 .seg button[aria-checked="true"] { color: var(--text); font-weight: 650; }
 .seg button:active:not(:disabled) { transform: none; }

@@ -60,7 +60,7 @@ const SS = {
   mark: null, openEntry: null, userScrollAt: 0, pausedSince: 0, lastFire: {}, summary: null, lastLive: null,
   acc: { sid: null, map: new Map(), ver: 0, sorted: null }, lv: { sid: null, pts: [], last: -1 }, timelines: [], recent: [], pvOn: true, pvFail: 0, pvMode: '', still: { url: '', t: 0, busy: false },
 };
-const PF = { items: null, ran: false, running: false, at: 0, override: '', recM: true, recO: true, recL: false, timeline: '' };
+const PF = { items: null, ran: false, running: false, at: 0, override: '', recM: true, recO: true, recL: false, personal: store.get('misty-personal') === '1', timeline: '' };
 let L = null; // live view refs
 let PRE = null;
 
@@ -228,6 +228,12 @@ hooks.stop = final => {
   if (!final) setTimeout(kick, 120); else kick();
 };
 hooks.visible = () => { if (document.hidden) clearTimeout(SS.timer); else kick(); };
+hooks.sayContext = () => {
+  const ses = SS.st && SS.st.session;
+  if (ses) return { name: ses.participant_name || '', personal: !!ses.personal };
+  if (PRE) return { name: PRE.name.value.trim(), personal: !!PF.personal };
+  return { name: '', personal: false };
+};
 hooks.mode = m => { kick(); if (m === 'session') { loadTimelines(); renderAll(); } else stopStill(); };
 hooks.cfg = () => { if (L) { buildCueBoard(); renderCues(); } teCueOptions(); };
 
@@ -305,11 +311,11 @@ function buildLive() {
   const robotCard = h('section', { class: 'card' }, h('div', { class: 'hd' }, h('h2', {}, 'Robot'), L.pvBtn), L.pv, L.mini);
 
   L.foot = h('footer', { class: 'sfoot' });
-  L.fP = h('span', {}); L.fC = h('span', {}); L.fT = h('span', {}); L.fS = h('span', { class: 'mono' });
+  L.fP = h('span', {}); L.fM = h('span', {}); L.fC = h('span', {}); L.fT = h('span', {}); L.fS = h('span', { class: 'mono' });
   L.meter = h('span', { class: 'meter', hidden: true, title: 'Laptop microphone level (visual only)' }, h('i'));
   L.lapBtn = h('button', { type: 'button', class: 'sm', hidden: true, onclick: () => lap.restart() }, ic('mic'), 'Restart laptop recording');
   L.endBtn = h('button', { type: 'button', class: 'danger', onclick: endSession }, 'End session');
-  L.foot.append(L.fP, L.fC, L.fT, h('span', {}, 'Session ', L.fS), L.meter, L.lapBtn, h('span', { class: 'grow' }), L.endBtn);
+  L.foot.append(L.fP, L.fM, L.fC, L.fT, h('span', {}, 'Session ', L.fS), L.meter, L.lapBtn, h('span', { class: 'grow' }), L.endBtn);
 
   L.nowCol = h('div', { class: 'col', 'aria-label': 'Now' }, banner, re, respCard, msCard);
   root.append(h('div', { class: 'sgrow' }, h('div', { class: 'live' },
@@ -321,8 +327,9 @@ function buildLive() {
 
 function describeStep(s) {
   if (!s) return '';
+  const ses = SS.st && SS.st.session;
   switch (s.type) {
-    case 'say': return `Saying: ${s.text || ''}`;
+    case 'say': return `Saying: ${formatSay(s.text || '', ses && ses.participant_name, ses && ses.personal)}`;
     case 'eyes': return `Eyes: ${s.name || ''}`;
     case 'led': return `LED ${s.color || ''}`;
     case 'arms': return `Arms L ${s.left} R ${s.right}`;
@@ -378,7 +385,9 @@ function renderLive() {
     L.reEl.querySelector('h3').textContent = paused ? 'Paused: choose how to continue' : 'Held cues are waiting';
   }
   renderResp(); renderMilestones(); renderTimeline(); renderCues(); renderPreview(); renderMini(); renderEvCard();
-  setText(L.fP, ''); L.fP.replaceChildren(h('b', {}, ses.participant)); setText(L.fC, ses.condition ? `Condition ${ses.condition}` : 'No condition');
+  setText(L.fP, ''); L.fP.replaceChildren(h('b', {}, ses.participant), ses.participant_name ? ` (${ses.participant_name})` : '');
+  setText(L.fM, ses.personal ? 'Mode: Personal' : 'Mode: Not personal');
+  setText(L.fC, ses.condition ? `Condition ${ses.condition}` : 'No condition');
   setText(L.fT, ses.timeline ? `Timeline ${ses.timeline}` : 'No timeline');
   const wantRestart = lap.wanted && !lap.active;
   L.lapBtn.hidden = !wantRestart; L.meter.hidden = !lap.active;
@@ -1054,6 +1063,13 @@ function buildPre() {
   const fld = (label, el, hint) => h('label', { class: 'fld' }, label, el, hint || null);
   f.pid = h('input', { type: 'text', id: 'pf-pid', maxlength: 32, autocomplete: 'off', placeholder: 'e.g. P07', 'aria-describedby': 'pf-pid-h' });
   f.pidErr = h('small', { id: 'pf-pid-h', class: 'err', hidden: true }, 'Use 1 to 32 letters, digits, - or _. It becomes part of a folder name.');
+  f.name = h('input', { type: 'text', id: 'pf-name', maxlength: 60, autocomplete: 'off', placeholder: 'e.g. Alex' });
+  const setPersonal = p => { PF.personal = p; store.set('misty-personal', p ? '1' : '0'); renderPre(); };
+  f.modePers = h('button', { type: 'button', role: 'radio', 'aria-checked': String(PF.personal), onclick: () => setPersonal(true) }, 'Personal');
+  f.modeNon = h('button', { type: 'button', role: 'radio', 'aria-checked': String(!PF.personal), onclick: () => setPersonal(false) }, 'Not personal');
+  f.modeSeg = h('div', { class: 'seg seg-mode', role: 'radiogroup', 'aria-label': 'Misty mode', 'data-val': PF.personal ? 'personal' : 'not_personal' },
+    h('span', { class: 'glide', 'aria-hidden': 'true' }), f.modePers, f.modeNon);
+  f.modeHint = h('small', {});
   f.cond = h('input', { type: 'text', id: 'pf-cond', maxlength: 60, autocomplete: 'off', list: 'dl-cond', placeholder: 'e.g. verbal-demand' });
   f.tl = h('select', { id: 'pf-tl' }); f.notes = h('textarea', { id: 'pf-notes', rows: 3, placeholder: 'Anything to remember about this run' });
   f.recM = h('input', { type: 'checkbox', checked: PF.recM, 'aria-label': 'Record Misty (video and audio)' }); f.recO = h('input', { type: 'checkbox', checked: PF.recO, disabled: !PF.recM, id: 'pf-reco' });
@@ -1077,8 +1093,9 @@ function buildPre() {
   f.recM.addEventListener('change', () => { PF.recM = f.recM.checked; store.set('misty-rec-m', PF.recM ? '1' : '0'); renderPre(); });
   f.recO.addEventListener('change', () => { PF.recO = f.recO.checked; store.set('misty-rec-o', PF.recO ? '1' : '0'); renderPre(); });
   f.cam.addEventListener('change', () => store.set('misty-cam', f.cam.value)); f.mic.addEventListener('change', () => store.set('misty-mic', f.mic.value));
-  f.pid.addEventListener('input', () => renderPre()); f.tl.addEventListener('change', () => { PF.timeline = f.tl.value; });
+  f.pid.addEventListener('input', () => renderPre()); f.name.addEventListener('input', () => renderPre()); f.tl.addEventListener('change', () => { PF.timeline = f.tl.value; });
   const form = h('section', { class: 'card' }, h('h2', {}, 'Session'), fld('Participant ID', f.pid, f.pidErr),
+    fld('Name', f.name), fld('Misty mode', f.modeSeg, f.modeHint),
     fld('Condition', f.cond), h('datalist', { id: 'dl-cond' }), fld('Timeline', f.tl), fld('Notes', f.notes),
     h('div', { class: 'togg' }, h('label', { class: 'check' }, f.recM, 'Record Misty (video and audio)'), h('label', { class: 'check sub' }, f.recO, 'Also record audio on Misty (no Wi-Fi dropouts)'), h('label', { class: 'check' }, f.recL, 'Record laptop (camera and microphone)'), f.devs));
   const chk = h('section', { class: 'card' }, h('div', { class: 'hd' }, h('h2', {}, 'Pre-flight checks'), f.run), f.list, f.summary,
@@ -1141,6 +1158,11 @@ function renderPre() {
   }
   if (st && st.audio) f.mini.firstChild.style.width = (dbc(st.audio.level_db) + 60) / 60 * 100 + '%';
   f.recO.disabled = !PF.recM;
+  f.modeSeg.dataset.val = PF.personal ? 'personal' : 'not_personal';
+  f.modePers.setAttribute('aria-checked', String(PF.personal));
+  f.modeNon.setAttribute('aria-checked', String(!PF.personal));
+  const pname = f.name.value.trim(), ex = formatSay('{name}, can you help me?', pname, PF.personal);
+  setText(f.modeHint, PF.personal && !pname ? `Ask for help: "${ex}" (enter a Name above to include it)` : `Ask for help: "${ex}"`);
   const required = ITEMS.map(([k]) => iv[k]).filter(x => x.s !== 'off'), ran = PF.ran;
   const allOk = ran && required.every(x => x.s === 'ok'), bad = required.filter(x => x.s === 'fail').length;
   setText(f.summary, PF.running ? 'Running checks. The Misty recording test takes a few seconds.' : !ran ? 'Run the checks before starting.' : allOk ? `All checks passed ${mmss((performance.now() - PF.at) / 1000)} ago.` : `${bad} check${bad === 1 ? '' : 's'} failed. Fix them and run again, or start anyway with a reason.`);
@@ -1184,7 +1206,8 @@ async function startSession(anyway) {
   let stream = null;
   try {
     if (PF.recL) stream = await lap.acquire();
-    const body = { participant: f.pid.value.trim(), condition: f.cond.value.trim(), timeline: f.tl.value || null, notes: f.notes.value.trim(), record_misty: PF.recM, record_onboard: PF.recM && PF.recO,
+    const body = { participant: f.pid.value.trim(), participant_name: f.name.value.trim(), personal: !!PF.personal,
+      condition: f.cond.value.trim(), timeline: f.tl.value || null, notes: f.notes.value.trim(), record_misty: PF.recM, record_onboard: PF.recM && PF.recO,
       preflight: { items: PF.items || {}, override_reason: reason || null } };
     await api('/api/study/session/start', 'POST', body);
     if (stream) lap.begin(stream, 0);

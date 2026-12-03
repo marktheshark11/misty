@@ -116,12 +116,16 @@ class Study(EventLogger, TimelineState, CueRunner, SensorMonitor, Preflight, Onb
                 d.mkdir(parents=True)
             except FileExistsError:
                 raise HttpError(409, "a session with that id started this second; retry")
-            meta = {"id": sid, "participant": pid, "condition": str(b.get("condition") or ""), "timeline": tlname,
+            pname = str(b.get("participant_name") or "").strip()[:60]
+            personal = bool(b.get("personal"))
+            meta = {"id": sid, "participant": pid, "participant_name": pname, "personal": personal,
+                    "condition": str(b.get("condition") or ""), "timeline": tlname,
                     "notes": str(b.get("notes") or ""), "record_misty": record, "record_onboard": onboard,
                     "started": datetime.now().astimezone().isoformat(timespec="milliseconds"), "ended": None}
             (d / "meta.json").write_text(json.dumps(meta, indent=2))
             self._open(d, meta)
-            self.ev("session_start", participant=pid, condition=meta["condition"], timeline=tlname, notes=meta["notes"],
+            self.ev("session_start", participant=pid, participant_name=pname, personal=personal,
+                    condition=meta["condition"], timeline=tlname, notes=meta["notes"],
                     preflight=b.get("preflight") if isinstance(b.get("preflight"), dict) else None)
             if self.tl:
                 self.ev("timeline", action="load", detail=tlname)

@@ -102,10 +102,12 @@ class CueRunner:
             if cancel.is_set():
                 break
             job["i"] = i
-            ok, err, se = self._step(job, i, s)
+            ok, err, se, spoken = self._step(job, i, s)
             ok_n, bad_n = ok_n + ok, bad_n + (not ok)
             ends += [se] if se else []
-            self.ev("cue_step", fire_id=fid, i=i, step_type=s.get("type"), ok=ok, **({"error": err} if err else {}))
+            self.ev("cue_step", fire_id=fid, i=i, step_type=s.get("type"), ok=ok,
+                    **({"text": spoken} if spoken is not None else {}),
+                    **({"error": err} if err else {}))
         if cancel.is_set():
             status = job.get("reason", "stopped")
             self.post("tts/stop")
@@ -125,13 +127,16 @@ class CueRunner:
     def _step(self, job, i, s):
         t, cancel = s.get("type"), job["cancel"]
         if t in MOTION and self.running():
-            return False, "locked", None
+            return False, "locked", None, None
         try:
             if t == "wait":
                 cancel.wait(max(0.0, float(s.get("seconds") or 0)))
-                return True, None, None
+                return True, None, None, None
             if t == "say":
-                return self._say(job, i, str(s.get("text") or ""))
+                ses = self.sess or {}
+                text = format_say(s.get("text"), ses.get("participant_name", ""), bool(ses.get("personal")))
+                ok, err, se = self._say(job, i, text)
+                return ok, err, se, text
             if t == "drive":
                 ms = max(0, int(s.get("ms") or 0))
                 path, body = "drive/time", self.cap_drive({"LinearVelocity": s.get("linear") or 0,
@@ -139,12 +144,12 @@ class CueRunner:
                 self.last_drive = time.monotonic()
                 r = self.post(path, body)
                 cancel.wait(ms / 1000)
-                return r == "ok", None if r == "ok" else r, None
+                return r == "ok", None if r == "ok" else r, None, None
             path, body = self._body(t, s)
             r = self.post(path, body)
-            return r == "ok", None if r == "ok" else r, None
+            return r == "ok", None if r == "ok" else r, None, None
         except Exception as e:
-            return False, str(e) or type(e).__name__, None
+            return False, str(e) or type(e).__name__, None, None
 
     @staticmethod
     def _body(t, s):
@@ -163,6 +168,8 @@ class CueRunner:
         raise ValueError(f"unknown step type {t!r}")
 
     def _say(self, job, i, text):
+        if not text:
+            return True, None, None
         uid, w = f"{job['fire_id']}-{i}", threading.Event()
         self.waiters[uid] = w
         try:

@@ -204,6 +204,7 @@ def main():
 
         cfg = requests.get(base + "/api/config").json()
         macros = [{"id": "say1", "name": "Say hi", "steps": [{"type": "say", "text": "Hi"}]},
+                  {"id": "help1", "name": "Ask for help", "steps": [{"type": "say", "text": "{name}, can you help me?"}]},
                   {"id": "long", "name": "Long", "steps": [{"type": "led", "color": "#ff0000"}, {"type": "wait", "seconds": 5}]},
                   {"id": "quick", "name": "Quick", "steps": [{"type": "led", "color": "#00ff00"}]}]
         assert requests.put(base + "/api/config", json={**cfg, "macros": macros}).status_code == 200
@@ -478,6 +479,25 @@ def main():
         assert requests.get(base + "/api/study/sessions/nope/events.json").status_code == 404
         assert requests.get(base + "/api/study/sessions/..%2f..%2fx/events.json").status_code == 404
         assert len(requests.get(base + "/api/study/sessions").json()) == 4
+
+        # personal vs not personal mode + participant_name substitution
+        sid = ok("/api/study/session/start", participant="P07", participant_name="Alex", personal=True, record_misty=False, record_onboard=False)["id"]
+        st_p = study()
+        assert st_p["session"]["participant_name"] == "Alex" and st_p["session"]["personal"] is True, st_p["session"]
+        ok("/api/study/cue", id="help1")
+        wait_for(lambda: len(of(sid, "cue_end")) >= 1, 3, "personal help done")
+        speaks_p = [json.loads(r["body"])["Text"] for r in fake_reqs() if r["path"] == "/api/tts/speak"]
+        assert speaks_p[-1] == "Alex, can you help me?", speaks_p
+        ok("/api/study/session/end")
+
+        sid = ok("/api/study/session/start", participant="P08", participant_name="Alex", personal=False, record_misty=False, record_onboard=False)["id"]
+        st_np = study()
+        assert st_np["session"]["participant_name"] == "Alex" and st_np["session"]["personal"] is False, st_np["session"]
+        ok("/api/study/cue", id="help1")
+        wait_for(lambda: len(of(sid, "cue_end")) >= 1, 3, "not personal help done")
+        speaks_np = [json.loads(r["body"])["Text"] for r in fake_reqs() if r["path"] == "/api/tts/speak"]
+        assert speaks_np[-1] == "Can you help me?", speaks_np
+        ok("/api/study/session/end")
 
         if HAVE_REC:
             import hashlib, wave

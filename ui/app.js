@@ -170,7 +170,23 @@ function defaultMacros() {
       { type: 'say', text: 'I am getting sleepy.' }, { type: 'wait', seconds: 2 },
       { type: 'eyes', name: 'e_DefaultContent.jpg' }, { type: 'head', pitch: 0, yaw: 0, roll: 0 },
     ]),
+    mk('Ask for help', 'l', '#a78bfa', [
+      { type: 'head', pitch: -10, yaw: 0, roll: 8 },
+      { type: 'say', text: '{name}, can you help me?' },
+      { type: 'head', pitch: 0, yaw: 0, roll: 0 },
+    ]),
   ];
+}
+
+function formatSay(text, name = '', personal = false) {
+  let s = String(text || '');
+  if (!s.includes('{name}')) return s;
+  const n = personal ? String(name || '').trim() : '';
+  if (n) return s.replaceAll('{name}', n).trim();
+  s = s.replace(/(^|[.!?]\s*)\{name\}[,:\s]*(\S)/g, (_, a, b) => a + b.toUpperCase());
+  s = s.replace(/\s*,\s*\{name\}(?=[,.!?]|\s|$)/g, '');
+  s = s.replace(/\s*\{name\}\s*/g, m => (m.startsWith(' ') && m.endsWith(' ') ? ' ' : ''));
+  return s.trim();
 }
 
 function normCfg() {
@@ -686,7 +702,12 @@ const defStep = t => ({ say: { type: t, text: '' }, eyes: { type: t, name: '' },
 
 async function execStep(s) {
   switch (s.type) {
-    case 'say': if (s.text) await speakRaw(s.text); break;
+    case 'say': {
+      const ctx = hooks.sayContext ? hooks.sayContext() : {};
+      const txt = formatSay(s.text, ctx.name, ctx.personal);
+      if (txt) await speakRaw(txt);
+      break;
+    }
     case 'eyes': if (s.name) await showEyes(s.name); break;
     case 'led': { const c = String(s.color || '#000000'); $('#led').value = c; $('#led-out').textContent = c; await sendLed(c); break; }
     case 'arms': if (locked()) throw new Error('Locked: behaviour started mid-action'); setArms(num(s.left, 90), num(s.right, 90), true); break;
@@ -742,7 +763,7 @@ function renderSteps() {
   const mkNum = (o, k, label, min, max, step) => h('label', {}, label, h('input', { type: 'number', min, max, step, value: o[k], 'aria-label': label, oninput: e => { o[k] = e.target.valueAsNumber; } }));
   $('#ed-steps').replaceChildren(...ed.steps.map((s, i) => {
     const f = h('div', { class: 'f' });
-    if (s.type === 'say') f.append(h('input', { type: 'text', value: s.text, placeholder: 'What to say', 'aria-label': 'Text to say', oninput: e => { s.text = e.target.value; } }));
+    if (s.type === 'say') f.append(h('input', { type: 'text', value: s.text, placeholder: 'What to say (use {name} for participant name)', 'aria-label': 'Text to say', oninput: e => { s.text = e.target.value; } }));
     if (s.type === 'eyes' || s.type === 'audio') f.append(h('input', { type: 'text', list: s.type === 'eyes' ? 'dl-images' : 'dl-audio', value: s.name, placeholder: s.type === 'eyes' ? 'Image file name' : 'Clip file name', 'aria-label': s.type === 'eyes' ? 'Image name' : 'Clip name', oninput: e => { s.name = e.target.value; } }));
     if (s.type === 'led') f.append(h('input', { type: 'color', value: s.color, 'aria-label': 'LED colour', oninput: e => { s.color = e.target.value; } }));
     if (s.type === 'arms') f.append(mkNum(s, 'left', 'L', -29, 90, 1), mkNum(s, 'right', 'R', -29, 90, 1));
