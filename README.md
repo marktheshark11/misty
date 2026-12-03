@@ -1,13 +1,13 @@
 # Misty face greeting
 
-Run `main.py` to have Misty scan for a face. When she sees one, she says “I see you,” takes a picture, and starts approaching while the picture is analyzed. At the estimated 1–1.5 m range, she stops, waves, and says “Hi, I'm Misty!” If the picture analysis is still running, she says “Trying to think of a compliment,” then gives a brief compliment when a visible clothing detail is available. If she cannot find one, she says “I couldnt think of a compliment, sorry.” She waits two seconds after that step before asking to be petted until a head touch sensor is activated. After a head pet, Misty says “Thank you!”, displays `e_love.jpg`, and stays still in that state until the program is stopped.
+Run `scripts/run_onboard.py` to have Misty scan for a face. When she sees one, she says “I see you,” takes a picture, and starts approaching while the picture is analyzed. At the estimated 1–1.5 m range, she stops, waves, and says “Hi, I'm Misty!” If the picture analysis is still running, she says “Trying to think of a compliment,” then gives a brief compliment when a visible clothing detail is available. If she cannot find one, she says “I couldnt think of a compliment, sorry.” She waits two seconds after that step before asking to be petted until a head touch sensor is activated. After a head pet, Misty says “Thank you!”, displays `e_love.jpg`, and stays still in that state until the program is stopped.
 
 After the camera face appears for a photo, Misty shows her face-detection eyes again while the person is still visible. If the person is gone, she returns to idle eyes.
 
 There are two versions of the program. They run the same interaction from the same code and differ only in where faces are detected:
 
-- `main.py` uses Misty's on-board face detection.
-- `main_remote.py` detects faces on this PC from Misty's video stream, which is faster and keeps following the same person when others are in view (see [Face detection on this PC](#face-detection-on-this-pc)).
+- `scripts/run_onboard.py` uses Misty's on-board face detection.
+- `scripts/run_remote.py` detects faces on this PC from Misty's video stream, which is faster and keeps following the same person when others are in view (see [Face detection on this PC](#face-detection-on-this-pc)).
 
 The main loop uses six states: scanning, photo capture, approaching, arrived/greeting/compliment, waiting for a pet, and petted. If no face is found, Misty keeps scanning. Losing the face during an interaction cancels that interaction before scanning resumes. If face distance is unavailable for 10 seconds during approach, Misty stops and returns to scanning. After a failed photo or greeting, Misty waits 10 seconds before trying the visible face again. Press both front leg bump sensors together to cancel the current interaction and reset to idle scanning.
 
@@ -31,16 +31,18 @@ The main loop uses six states: scanning, photo capture, approaching, arrived/gre
    py -m venv .venv
    .\.venv\Scripts\Activate.ps1
    python -m pip install --upgrade pip
-   python -m pip install -e .\misty-python-sdk -r requirements.txt
+   python -m pip install -e .\misty-python-sdk -e .
    ```
+
+   Install FFmpeg and put `ffmpeg` on `PATH` for study audio cleanup and the recording integration tests.
 
    If PowerShell blocks activation, run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in that window, then activate again.
 
 4. Ensure Ollama is running, then start Misty's behavior:
 
    ```powershell
-   python .\main.py           # face detection on Misty
-   python .\main_remote.py    # face detection on this PC; add --preview to see what it sees
+   python .\scripts\run_onboard.py           # face detection on Misty
+   python .\scripts\run_remote.py    # PC vision; add --preview or --webcam 0
    ```
 
 Press `Ctrl+C` to stop. The program connects to the local Ollama API at `http://127.0.0.1:11434`. Set `OLLAMA_HOST` or `OLLAMA_MODEL` in PowerShell to override the defaults. For example:
@@ -50,22 +52,22 @@ $env:OLLAMA_HOST = "http://127.0.0.1:11434"
 $env:OLLAMA_MODEL = "qwen2.5vl:3b"
 ```
 
-## Control panel
+## Control panel / Dashboard
 
-A local browser panel to start/stop the behaviours, tune the `approach_face.py` settings and drive Misty by hand. With `MISTY_IP` set as in section 2 and the virtual environment active:
+A local browser panel to start/stop the behaviours, tune the approach settings and drive Misty by hand. With `MISTY_IP` set as in section 2 and the virtual environment active:
 
 ```powershell
-python .\server.py
+python .\scripts\run_panel.py
 ```
 
 Then open <http://127.0.0.1:8000> (the server only listens on this PC). To try it without a robot, run a stub in one window and point the server at it in another:
 
 ```powershell
-python .\fake_misty.py
-$env:MISTY_IP = "127.0.0.1:8001"; python .\server.py
+python .\tests\fake_misty.py
+$env:MISTY_IP = "127.0.0.1:8001"; python .\scripts\run_panel.py
 ```
 
-(macOS/Linux: `python fake_misty.py` then `MISTY_IP=127.0.0.1:8001 python server.py`.) The first run on the real robot should be supervised with the floor clear.
+(macOS/Linux: `python tests/fake_misty.py` then `MISTY_IP=127.0.0.1:8001 python scripts/run_panel.py`.) The first run on the real robot should be supervised with the floor clear.
 
 ### Running a study session
 
@@ -95,7 +97,7 @@ Override and re-entry:
 - Then choose Continue [C], Re-run interrupted [R], Skip it [K] or Re-queue held [Q]. Manual cues cleared by STOP are held until re-queued.
 - Time spent paused shifts the later timeline entries.
 
-Data is written to `sessions/<participant>_<timestamp>/`:
+Data is written to `var/sessions/<participant>_<timestamp>/` (or under `MISTY_UI_DATA_DIR`):
 
 - `events.jsonl` is the event log. It is appended and fsynced line by line, so it survives a crash.
 - `meta.json` holds the participant, condition, timeline and start and end times.
@@ -107,7 +109,7 @@ Misty events: the panel logs what happens to Misty as `sensor` events in `events
 If the server or the laptop crashes mid-session, restart the server, open the panel and choose Resume session. The timeline comes back paused.
 
 ```powershell
-python .\server.py
+python .\scripts\run_panel.py
 ```
 
 Audio:
@@ -122,36 +124,32 @@ Audio:
 - `misty_clean.mp4` is made by "Clean up audio" (progress shown): noise reduction, loudness normalised to -16 LUFS, using the on-robot copy when present.
 - The Audio card on the post-session summary and under Recent sessions → Overview lists these files with downloads.
 
-Limits: Misty recording and `main_remote.py` cannot run at the same time, because both use Misty's camera stream. The panel plays no sounds itself; audio steps and the Play button use Misty's speaker.
+Limits: Misty recording and `scripts/run_remote.py` cannot run at the same time, because both use Misty's camera stream. The panel plays no sounds itself; audio steps and the Play button use Misty's speaker.
 
 ## Project files
 
-- `state_machine.md` shows the interaction states and transitions.
-- `main.py` is the entry point for on-board face detection, and holds the scanning, approach, greeting, and cleanup loop that both versions run.
-- `main_remote.py` is the entry point for face detection on this PC.
-- `remote_approach.py` feeds the PC's face tracker into the approach logic in place of Misty's face events.
-- `person_photo.py` marks and crops the tracked person for the compliment, and saves both pictures in `recent_images/`.
-- `face_session.py`, `face_tracker.py`, `misty_stream.py`, and `face_models.py` stream Misty's camera to this PC, detect faces, and keep the lock on one person.
-- `server.py` and `ui/` are the local control panel; `fake_misty.py` is a stub robot for trying it without Misty.
-- `head_check.py` is a diagnostic that tests whether Misty's head responds to commands.
-- `greeting.py` handles the first spoken line, photo capture and analysis during approach, the arrival greeting and compliment, and the petting interaction.
-- `approach_face.py` handles face tracking and distance control. Adjust its tuning values near the top if needed.
-- `face_utils.py` holds shared scan settings and event helpers.
-- `misty_camera.py` captures images from Misty (`main_remote.py` takes its picture from the video stream instead).
-- `ollama_client.py` requests a short clothing description from local Ollama.
-- `settings.py` reads Misty's IP address and the Ollama model name from environment variables.
+- [`docs/state_machine.md`](docs/state_machine.md), [`docs/error_handling.md`](docs/error_handling.md), and [`docs/PRODUCT.md`](docs/PRODUCT.md) describe the behavior and study requirements.
+- `src/misty_app/config.py` defines environment settings and the 19 approach knobs. The panel saves overrides in `var/knobs.json`.
+- `src/misty_app/robot/` owns hardware commands for the base, head, arms, eyes, voice, camera, and sensors.
+- `src/misty_app/perception/` converts on-board events or PC camera frames into face observations. `pc_vision/` contains the OpenCV and RTSP stack.
+- `src/misty_app/behaviours/` runs scanning, approach, greeting, and the six-state interaction.
+- `src/misty_app/study/` owns session recovery, logs, cues, timeline, sensor monitoring, recording, and preflight checks.
+- `src/misty_app/panel/` serves the HTTP API and runs behavior scripts. The UI remains in `ui/`.
+- `scripts/` contains the command-line entry points. `tests/fake_misty.py` and `tests/test_server.py` exercise the control panel without a robot.
+
+Run the checks with `python -m unittest discover -s tests -p "test_*.py"` and `python tests/test_server.py`.
 
 ## Face detection on this PC
 
-With `main_remote.py`, Misty streams her camera to this PC over RTSP (640x480, 24 fps by default). The PC turns each frame upright, detects faces with OpenCV's YuNet model, and locks onto one person with an SFace face embedding, so other people in view are ignored. The face's position and apparent size replace the bearing, elevation, and distance that Misty's own face events provide; the turning, driving, and stopping logic is the same code as in `main.py`.
+With `scripts/run_remote.py`, Misty streams her camera to this PC over RTSP (640x480, 24 fps by default). The PC turns each frame upright, detects faces with OpenCV's YuNet model, and locks onto one person with an SFace face embedding, so other people in view are ignored. The face's position and apparent size replace the bearing, elevation, and distance that Misty's own face events provide; the turning, driving, and stopping logic is the same code as in `scripts/run_onboard.py`.
 
-For the compliment, the tracked person is marked with a green rectangle and the picture is cropped to it, so the vision model only sees the person Misty is following even when others are in view. Two files in `recent_images/` are overwritten on every photo: `full.jpg` (the whole picture with the rectangle) and `person.jpg` (the crop that is sent to the model). Only the face is detected, so the rectangle is estimated from the face; its proportions are the three values near the top of `person_photo.py`.
+For the compliment, the tracked person is marked with a green rectangle and the picture is cropped to it, so the vision model only sees the person Misty is following even when others are in view. Two files in `var/recent_images/` are overwritten on every photo: `full.jpg` (the whole picture with the rectangle) and `person.jpg` (the crop that is sent to the model). Only the face is detected, so the rectangle is estimated from the face; its proportions are the three values near the top of `src/misty_app/perception/pc_vision/cropper.py`.
 
-The first run downloads about 40 MB of face models into `models/`. On exit, the script stops the stream and turns Misty's camera service back on. If a run crashes, the camera may be left in streaming mode: run the script again and stop it with `Ctrl+C`, or restart Misty.
+The first run downloads about 40 MB of face models into `var/models/`. On exit, the script stops the stream and turns Misty's camera service back on. If a run crashes, the camera may be left in streaming mode: run the script again and stop it with `Ctrl+C`, or restart Misty.
 
 Every 5 seconds the script prints the frame rate, processing time, tracker state, and how far the face is from the centre of the picture. With `--preview`, a window shows a green box on the person being followed and grey boxes on everyone else; press `q` in it to stop.
 
-Set these environment variables before running if needed:
+Set these environment variables before running if needed. Set `MISTY_UI_DATA_DIR` to change the runtime data directory:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -162,14 +160,14 @@ Set these environment variables before running if needed:
 | `MISTY_CAMERA_FOV` | `70` | Field of view across the longer side of the picture, in degrees. |
 | `MISTY_STREAM_PORT` | `1936` | RTSP port Misty publishes on. |
 
-Two values near the top of `remote_approach.py` tune the approach for this version. `FACE_WIDTH_M` sets the distance estimate, which comes from how wide the face appears: compare the printed distance with a measured one, and lower the value if it reads too far. `ANGLE_SCALE` sets how strongly Misty turns and tilts toward the face.
+Two values near the top of `src/misty_app/perception/pc_vision/perceptor.py` tune the approach for this version. `FACE_WIDTH_M` sets the distance estimate, which comes from how wide the face appears: compare the printed distance with a measured one, and lower the value if it reads too far. `ANGLE_SCALE` sets how strongly Misty turns and tilts toward the face.
 
 ## Troubleshooting
 
-- With `main_remote.py`, if you see `No video` or nothing listening on the stream port, make sure no other app is streaming from Misty and that this PC can reach Misty on port 1936.
+- With `scripts/run_remote.py`, if you see `No video` or nothing listening on the stream port, make sure no other app is streaming from Misty and that this PC can reach Misty on port 1936.
 
-- If Misty turns or tilts away from a face, change `BEARING_SIGN` or `ELEVATION_SIGN` in `approach_face.py` to `-1`.
-- With `main.py`, `FACE_DISTANCE_SCALE` in `approach_face.py` converts the face event's raw distance to metres. It defaults to `0.01` (assuming centimetres). Compare the printed camera estimate with an actual measured distance and adjust the scale if needed: `actual distance / raw distance`.
+- If Misty turns or tilts away from a face, change `BEARING_SIGN` or `ELEVATION_SIGN` in `src/misty_app/config.py` to `-1`.
+- With `scripts/run_onboard.py`, `FACE_DISTANCE_SCALE` in `src/misty_app/config.py` converts the face event's raw distance to metres. It defaults to `0.01` (assuming centimetres). Compare the printed camera estimate with an actual measured distance and adjust the scale if needed: `actual distance / raw distance`.
 - If `ollama` is not recognized, reinstall Ollama or open a new PowerShell window.
 - If Ollama refuses a connection, start the Ollama app or run `ollama serve` in a separate terminal.
 - If the model is missing, run `ollama pull qwen2.5vl:3b`.
