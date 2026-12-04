@@ -33,32 +33,23 @@ SENSOR_COLS = ("sensor part action start_t_puzzle end_t_puzzle duration_s last_c
 EV_COLS = "seq t_wall t_session t_puzzle type name fire_id code label latency_s text detail extra".split()
 FILE_TYPES = {".json": "application/json", ".csv": "text/csv; charset=utf-8", ".m4a": "audio/mp4", ".mp4": "video/mp4",
               ".wav": "audio/wav", ".webm": "video/webm"}
-SESSION_FILES = re.compile(r"(meta\.json|(events|cues|sensors)\.csv|audio_levels\.csv|misty_voice\.m4a|misty_clean\.mp4|"
+SESSION_FILES = re.compile(r"(meta\.json|(events|cues|sensors|tasks)\.csv|audio_levels\.csv|misty_voice\.m4a|misty_clean\.mp4|"
                            r"misty(-\d{6})?\.mp4|misty_onboard_\d+\.wav|laptop(-\d+)?\.webm)\Z")
 LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"
 CUE_COLS = ("fire_id cue source entry_id fired_t_puzzle start_t_puzzle end_t_puzzle duration_s end_status speech_end "
             "mark_label mark_latency_s mark_during_cue marks_count").split()
+TASK_COLS = ("participant condition idle_variant order position task triggered_by triggered_t arrived_t arrival_mode ask_end_t "
+             "started_t outcome_t outcome completion_source home_t response_latency_s completion_time_s paused_s").split()
+TASK_PHASE_COLS = {"triggered": "triggered_t", "arrived": "arrived_t", "ask_end": "ask_end_t", "started": "started_t",
+                   "outcome": "outcome_t", "home": "home_t"}
 
 
 
+from misty_app.behaviours.lines import format_say
 from .errors import HttpError
 
 def is_num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
-
-
-def format_say(text, name="", personal=False):
-    """Substitute `{name}` when `personal` and `name` is given; otherwise drop it cleanly."""
-    s = str(text or "")
-    if "{name}" not in s:
-        return s
-    n = str(name or "").strip() if personal else ""
-    if n:
-        return re.sub(r"\{name\}", lambda _: n, s).strip()
-    s = re.sub(r"(^|[.!?]\s*)\{name\}[,:\s]*(\S)", lambda m: m.group(1) + m.group(2).upper(), s)
-    s = re.sub(r"\s*,\s*\{name\}(?=[,.!?]|\s|$)", "", s)
-    s = re.sub(r"\s*\{name\}\s*", lambda m: " " if m.group(0).startswith(" ") and m.group(0).endswith(" ") else "", s)
-    return s.strip()
 
 
 def read_events(d):
@@ -87,9 +78,12 @@ def pick(m, *keys):
 
 
 def write_csv(path, cols, rows):
-    with open(path, "w", newline="") as f:
+    """Written to one side and swapped in, so a download in progress never reads a half-written file."""
+    tmp = Path(f"{path}.tmp")
+    with open(tmp, "w", newline="") as f:
         w = csv.DictWriter(f, cols, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
+    os.replace(tmp, path)
 
 

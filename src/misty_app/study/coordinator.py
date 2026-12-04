@@ -5,8 +5,10 @@ from .cues import CueRunner
 from .sensor_monitor import SensorMonitor
 from .preflight import Preflight
 from .recorder import OnboardAudioRecorder, LaptopChunkWriter, AudioCleaner
+from .experiment import ExperimentRunner
 
-class Study(EventLogger, TimelineState, CueRunner, SensorMonitor, Preflight, OnboardAudioRecorder, LaptopChunkWriter, AudioCleaner):
+class Study(EventLogger, TimelineState, CueRunner, SensorMonitor, Preflight, OnboardAudioRecorder, LaptopChunkWriter, AudioCleaner,
+            ExperimentRunner):
     def __init__(self, data, misty_ip, robot_post, load_cfg, running, panel_log):
         self.data, self.ip, self.post, self.load_cfg, self.running, self.plog = Path(data), misty_ip, robot_post, load_cfg, running, panel_log
         self.lock = threading.RLock()
@@ -24,6 +26,7 @@ class Study(EventLogger, TimelineState, CueRunner, SensorMonitor, Preflight, Onb
         self._recorder = self._recmod = None
         self._rec_lock = threading.Lock()
         self.onb = None  # on-robot recording: {"n","cur","parts":{n:{...}},"stop","thread"}
+        self.exp = None  # LiveExperiment while the session runs the experiment protocol
         self.clean = {"id": None, "state": "idle", "percent": 0, "file": None, "detail": ""}
         self.resumable = self._find_resumable()
         for fn in (self._worker, self._ticker, self._pubsub):
@@ -100,6 +103,9 @@ class Study(EventLogger, TimelineState, CueRunner, SensorMonitor, Preflight, Onb
             raise HttpError(400, "participant must be 1-32 letters, digits, - or _")
         record = b.get("record_misty", True) is not False
         onboard = b.get("record_onboard", record) is not False
+        experiment, exp_config = self._exp_session_fields(b) if b.get("protocol") == "experiment" else ({}, None)
+        if experiment:
+            record = onboard = False  # face tracking needs Misty's camera stream for itself
         with self.lock:
             if self.sess:
                 raise HttpError(409, "a session is already active")
@@ -120,17 +126,19 @@ class Study(EventLogger, TimelineState, CueRunner, SensorMonitor, Preflight, Onb
             personal = bool(b.get("personal"))
             meta = {"id": sid, "participant": pid, "participant_name": pname, "personal": personal,
                     "condition": str(b.get("condition") or ""), "timeline": tlname,
-                    "notes": str(b.get("notes") or ""), "record_misty": record, "record_onboard": onboard,
+                    "notes": str(b.get("notes") or ""), "record_misty": record, "record_onboard": onboard, **experiment,
                     "started": datetime.now().astimezone().isoformat(timespec="milliseconds"), "ended": None}
             (d / "meta.json").write_text(json.dumps(meta, indent=2))
             self._open(d, meta)
             self.ev("session_start", participant=pid, participant_name=pname, personal=personal,
-                    condition=meta["condition"], timeline=tlname, notes=meta["notes"],
+                    condition=meta["condition"], timeline=tlname, notes=meta["notes"], **experiment,
                     preflight=b.get("preflight") if isinstance(b.get("preflight"), dict) else None)
             if self.tl:
                 self.ev("timeline", action="load", detail=tlname)
             self._sev("link", "", "online" if self.connected else "offline", detail={"baseline": True})
             self.resumable = None
+            if experiment:
+                self._exp_prepare(exp_config)
         self._start_recording(record)
         if onboard:
             self._onb_launch(self._onb_new(), 1)
@@ -159,9 +167,11 @@ class Study(EventLogger, TimelineState, CueRunner, SensorMonitor, Preflight, Onb
         self._start_recording(meta.get("record_misty"))
         if meta.get("record_onboard"):
             self._onb_resume(past)
+        self._exp_resume(past)
         return {"ok": True, "id": sid}
 
     def end_session(self):
+        self._exp_finish()
         with self.lock:
             self.need()
             if self.tl:
@@ -247,7 +257,8 @@ class Study(EventLogger, TimelineState, CueRunner, SensorMonitor, Preflight, Onb
                     "held_sensors": [{"sensor": k[0], "part": k[1], "since_s": round(now - v["down"], 2)}
                                      for k, v in self.sstate.items() if v["down"] is not None],
                     "recording": {"misty": rec, "onboard": onboard, "laptop": {"state": "recording" if self.lfile else "idle", "chunks": self.lseq, "bytes": self.lbytes}},
-                    "events_connected": self.connected, "volume": self.volume, "settings": self.settings()}
+                    "events_connected": self.connected, "volume": self.volume, "settings": self.settings(),
+                    "experiment": self.experiment_state()}
 
     def sessions(self):
         out = []
@@ -278,8 +289,9 @@ class Study(EventLogger, TimelineState, CueRunner, SensorMonitor, Preflight, Onb
         d = self._session_dir(sid)
         if not SESSION_FILES.match(fname):
             raise HttpError(404, "not found")
-        if fname in ("events.csv", "cues.csv", "sensors.csv"):
-            self.export(d)
+        if fname in ("events.csv", "cues.csv", "sensors.csv", "tasks.csv"):
+            with self.lock:  # one export at a time: the page asks for several of these at once
+                self.export(d)
         if not (d / fname).is_file():
             raise HttpError(404, "not found")
         return d / fname, FILE_TYPES[Path(fname).suffix]  # server streams it; videos can be GBs

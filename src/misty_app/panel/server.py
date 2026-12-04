@@ -45,7 +45,15 @@ def panel_log(line):
 
 
 def running():
-    return pm.running()
+    """Name of whatever is driving Misty by itself: a behaviour script or the experiment. Locks manual motion."""
+    return pm.running() or study.experiment_busy()
+
+
+def keep_on_stop(path):
+    """STOP must not take the camera away from a session recording or a live experiment."""
+    if study.experiment_live():
+        return True
+    return study.misty_recording() and ("avstreaming" in path or "camera" in path)
 
 
 def load_json(name, default):
@@ -65,9 +73,10 @@ def knobs_response():
     return knobs_api_payload(DATA)
 
 
-pm = ProcessManager(panel_log, lambda: study.misty_recording(), lambda *a, **kw: study.ev(*a, **kw))
+pm = ProcessManager(panel_log, keep_on_stop, lambda *a, **kw: study.ev(*a, **kw))
 study = Study(DATA, MISTY_IP, robot_post, lambda: load_json("ui_config.json", {}), running, panel_log)
 pm.stop_hooks.append(study.stop)
+pm.stop_hooks.append(study.pause_experiment)
 STREAMED = object()
 LAPTOP_CHUNK_MAX = 16_000_000
 
@@ -207,6 +216,8 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(400, "unknown behaviour")
         if study.blocks_behaviour(name):
             raise HttpError(409, f"{name} uses Misty's camera stream, which the session recording is using; end the session or stop recording first")
+        if study.exp:
+            raise HttpError(409, "this session runs the experiment protocol; end it before starting a behaviour")
         if not pm.start(name, SCRIPTS.get(name)):
             raise HttpError(409, f"{running()} is already running")
         study.ev("behaviour", name=name, action="start")
@@ -274,6 +285,12 @@ class Handler(BaseHTTPRequestHandler):
         except (KeyError, ValueError):
             raise HttpError(400, "seq query parameter required")
         return study.chunk(seq, self.body(LAPTOP_CHUNK_MAX), q.get("rec", [""])[0])
+
+    def api_post_api_experiment_command(self, q):
+        return study.experiment_command(self.json_body())
+
+    def api_get_api_experiment_config(self, q):
+        return study.experiment_config_report()
 
     def api_get_api_knobs(self, q):
         return knobs_response()

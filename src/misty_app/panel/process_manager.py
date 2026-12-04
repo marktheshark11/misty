@@ -35,8 +35,9 @@ def kill_group(p):
         p.wait()
 
 class ProcessManager:
-    def __init__(self, panel_log, misty_recording, on_event):
-        self.panel_log, self.misty_recording, self.on_event = panel_log, misty_recording, on_event
+    def __init__(self, panel_log, keep_on_stop, on_event):
+        """`keep_on_stop(path)` is True for a clean-up call that something in the panel still needs skipped."""
+        self.panel_log, self.keep_on_stop, self.on_event = panel_log, keep_on_stop, on_event
         self.lock = threading.Lock()
         self.proc = None
         self.stop_hooks = []
@@ -83,7 +84,7 @@ class ProcessManager:
             jobs[f"hook:{getattr(hook, '__name__', i)}"] = ex.submit(lambda h=hook: h() or "ok")
         if cur: kill_group(cur[1])
         for path in CLEANUP:
-            if self.misty_recording() and ("avstreaming" in path or "camera" in path):
+            if self.keep_on_stop(path):
                 continue
             jobs[path] = ex.submit(robot_post, path)
         if cur: jobs["head"] = ex.submit(robot_post, "head", HEAD_REST)

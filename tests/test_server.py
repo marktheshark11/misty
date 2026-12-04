@@ -1,4 +1,6 @@
 """End-to-end check of server.py against fake_misty.py. Run: python test_server.py"""
+import csv
+import math
 import os
 import signal
 import socket
@@ -44,7 +46,8 @@ def main():
         f.write("import time\nn = 0\nwhile True:\n    print('tick', n, flush=True)\n    n += 1\n    time.sleep(0.1)\n")
 
     fp, sp = free_port(), free_port()
-    env = dict(os.environ, MISTY_IP=f"127.0.0.1:{fp}", MISTY_UI_DATA_DIR=tmp.name, MISTY_UI_TEST_BEHAVIOUR=script)
+    env = dict(os.environ, MISTY_IP=f"127.0.0.1:{fp}", MISTY_UI_DATA_DIR=tmp.name, MISTY_UI_TEST_BEHAVIOUR=script,
+               MISTY_EXPERIMENT_PERCEPTOR="onboard", OLLAMA_HOST="http://127.0.0.1:1")  # no camera stream or vision model here
     HAVE_REC = os.path.exists(os.path.join(HERE, "src", "misty_app", "study", "recorder.py"))
     if HAVE_REC:  # short generated clip for the recorder to "record" instead of Misty's camera
         import av
@@ -498,6 +501,53 @@ def main():
         speaks_np = [json.loads(r["body"])["Text"] for r in fake_reqs() if r["path"] == "/api/tts/speak"]
         assert speaks_np[-1] == "Can you help me?", speaks_np
         ok("/api/study/session/end")
+
+        # experiment protocol, condition B: greeting with name and compliment, one task completed on a bumper,
+        # STOP and resume on the way home, End experiment
+        cfg = requests.get(base + "/api/config").json()
+        experiment = {"timings": {"task_interval_s": 1, "response_window_s": 1}, "nav": {"drive_speed": 60, "turn_speed": 80},
+                      "lines": {"greeting_b_open": "Name?", "greeting_b_ack": "Hi {name}.", "ask_foot_button": "{name}, press.",
+                                "thanks": "Thanks, {name}!"}}
+        assert requests.put(base + "/api/config", json={**cfg, "experiment": experiment}).status_code == 200
+        order = ["foot_button", "head_pat", "letter", "queen_of_hearts"]
+        start = dict(participant="P09", personal=True, condition="B", protocol="experiment", idle_variant="working")
+        assert post("/api/study/session/start", **start, task_order=order[:3]).status_code == 400  # not all four tasks
+        requests.post(fake + "/api/debug/face", json={"seen": True})
+        sid = ok("/api/study/session/start", **start, task_order=order)["id"]
+        exp = lambda: study()["experiment"]
+        in_state = lambda state: lambda: exp()["state"] == state
+        cmd = lambda command, **kw: post("/api/experiment/command", command=command, **kw)
+        manual_drive = lambda: requests.post(base + "/misty/drive/time", json={"LinearVelocity": 0, "AngularVelocity": 0, "TimeMs": 50})
+        home = lambda: requests.get(fake + "/api/debug/pose").json()["result"]
+        assert exp()["state"] == "READY" and study()["session"]["record_misty"] is False  # the camera stream is for face tracking
+        assert cmd("task_success").status_code == 409
+        assert cmd("start").status_code == 200
+        wait_for(in_state("AWAITING_NAME"), 30, "Misty asked for the name")
+        assert manual_drive().status_code == 409  # locked while she acts
+        assert cmd("confirm_name", name="Alex", compliment="blue shirt").status_code == 200
+        wait_for(in_state("IDLE"), 30, "home after the greeting")
+        assert math.hypot(home()["x"], home()["y"]) < 0.15, home()
+        assert exp()["timer"] is None and study()["session"]["participant_name"] == "Alex"
+        assert cmd("start_task_timer").status_code == 200
+        wait_for(in_state("TASK_RESPONSE"), 30, "task 1 asked")
+        for pressed in (True, False):
+            requests.post(fake + "/api/debug/bump", json={"sensor": "FrontLeft", "isContacted": pressed})
+            time.sleep(0.2)
+        wait_for(in_state("RETURNING"), 10, "going home after task 1")
+        assert requests.post(base + "/api/behaviour/stop").status_code == 200  # STOP
+        assert exp()["state"] == "PAUSED" and exp()["paused"] == "STOP pressed", exp()
+        assert manual_drive().status_code == 200  # the researcher can drive her while paused
+        assert cmd("resume").status_code == 200
+        wait_for(in_state("IDLE"), 30, "home after task 1")
+        assert math.hypot(home()["x"], home()["y"]) < 0.15, home()
+        assert exp()["timer"]["kind"] == "interval" and [t["outcome"] for t in exp()["tasks"]] == ["success", None, None, None]
+        assert cmd("end").json()["id"] == sid and study()["session"] is None  # End experiment also ends the session
+        said = [json.loads(r["body"]).get("text") for r in fake_reqs() if r["path"] == "/api/tts/speak"]
+        assert said[-5:] == ["Name?", "Hi Alex.", "I like your blue shirt.", "Alex, press.", "Thanks, Alex!"], said
+        rows = list(csv.DictReader(requests.get(base + f"/api/study/sessions/{sid}/tasks.csv").text.splitlines()))
+        assert [(r["task"], r["outcome"], r["completion_source"]) for r in rows] == \
+            [("greeting", "", ""), ("foot_button", "success", "sensor:bump:front_left")], rows
+        assert float(rows[1]["paused_s"]) > 0 and float(rows[1]["response_latency_s"]) < 2, rows[1]
 
         if HAVE_REC:
             import hashlib, wave

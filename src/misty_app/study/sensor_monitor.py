@@ -75,6 +75,7 @@ class SensorMonitor:
                 if st["down"] is None:
                     st["down"], st["raw"] = now, raw
                     self._sev(sensor, part, "press", detail={"raw": raw})
+                    self._exp_post("sensor", sensor, part)
             elif st["down"] is not None and st["rel"] is None:
                 st["rel"] = now
 
@@ -139,6 +140,7 @@ class SensorMonitor:
             self.last_drive = -1e9
         if armed:
             self.post("drive/stop")
+            self._exp_post("pause", "safety: bump" if reason == "bump" else "safety: front obstacle")
             with self.lock:
                 cue = self.cur
                 if cue:

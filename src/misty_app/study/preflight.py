@@ -51,6 +51,8 @@ class Preflight:
             else:
                 put("misty_recording", t["ok"], t["detail"])
         put("onboard_audio", *self._onboard_check())
+        if (b or {}).get("protocol") == "experiment":
+            self.experiment_checks(put)
         return {"items": items}
 
     @staticmethod

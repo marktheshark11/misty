@@ -53,7 +53,8 @@ class EventLogger:
                          marks_count=f.get("marks_count", 0) + 1)
         write_csv(d / "cues.csv", CUE_COLS, [f for f in fires.values() if "cue" in f])
         self._export_sensors(d, ev, [f for f in fires.values() if "cue" in f and f.get("start_t_puzzle") is not None])
-        ends = [e["status"] for e in ev if e["type"] == "cue_end"]
+        self._export_tasks(d, ev)
+        ends =[e["status"] for e in ev if e["type"] == "cue_end"]
         return {"fired": sum(e["type"] == "cue_fire" for e in ev), "done": ends.count("done"),
                 "interrupted": ends.count("interrupted") + ends.count("stopped"),
                 "skipped": sum(e["type"] == "timeline" and e.get("action") == "skip" for e in ev)}
@@ -95,3 +96,43 @@ class EventLogger:
             row(a, None)
         write_csv(d / "sensors.csv", SENSOR_COLS, [r for _, r in sorted(rows, key=lambda x: x[0])])
 
+
+    @staticmethod
+    def _export_tasks(d, ev):
+        """tasks.csv for an experiment session: one row for the greeting and one per task, on the session clock.
+
+        Time spent paused (STOP, safety stop) is reported in `paused_s` and left out of the two latencies.
+        """
+        rows = {}
+        for e in ev:
+            if e["type"] != "exp_task":
+                continue
+            row = rows.setdefault(e["position"], {"position": e["position"], "task": e["task"]})
+            if e["phase"] in TASK_PHASE_COLS:
+                row[TASK_PHASE_COLS[e["phase"]]] = e["t_session"]
+            for key, column in (("by", "triggered_by"), ("arrival_mode", "arrival_mode"), ("outcome", "outcome"),
+                                ("source", "completion_source")):
+                if e.get(key) is not None:
+                    row[column] = e[key]
+        if not rows:
+            return
+        session = next((e for e in ev if e["type"] == "session_start"), {})
+        went_paused = [e["t_session"] for e in ev if e["type"] == "exp_state" and e["to"] == "PAUSED"]
+        left_paused = [e["t_session"] for e in ev if e["type"] == "exp_state" and e["from"] == "PAUSED"]
+        pauses = list(zip(went_paused, left_paused + [ev[-1]["t_session"]]))
+
+        def paused_between(start, end):
+            return sum(max(0.0, min(end, until) - max(start, since)) for since, until in pauses)
+
+        def active_seconds(start, end):
+            return None if start is None or end is None else round(end - start - paused_between(start, end), 3)
+
+        for row in rows.values():
+            asked, outcome_t = row.get("ask_end_t"), row.get("outcome_t")
+            answered = row.get("started_t", outcome_t)
+            row.update(participant=session.get("participant"), condition=session.get("condition"),
+                       idle_variant=session.get("idle_variant"), order="-".join(session.get("task_order") or []),
+                       response_latency_s=active_seconds(asked, answered),
+                       completion_time_s=active_seconds(asked, outcome_t) if row.get("outcome") == "success" else None,
+                       paused_s=round(paused_between(row.get("triggered_t", 0), row.get("home_t", ev[-1]["t_session"])), 3))
+        write_csv(d / "tasks.csv", TASK_COLS, [rows[position] for position in sorted(rows)])
