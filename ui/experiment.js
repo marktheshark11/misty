@@ -1,0 +1,308 @@
+'use strict';
+/* The experiment protocol in the dashboard: the set-up fields before a session, the live
+   control card during it, and the settings editor in Setup.
+   Loaded between app.js and session.js. Nothing here runs at load time: session.js calls in,
+   so the session.js helpers used below (ic, setText, sact, ask, ...) exist by then. */
+
+// ---------- shared ----------
+const XP = {
+  on: store.get('misty-experiment') !== '0', // the "Run the experiment protocol" switch
+  condition: null,                           // 'A' or 'B'; chosen afresh for every participant, never remembered
+  idle: null,                                // 'working' or 'sleeping'
+  order: null,                               // task ids in the order they will be asked
+  settings: null,                            // { config, problems } from the server
+};
+const XP_KEYS = { t: 'start_task_timer', g: 'task_started', y: 'task_success', x: 'task_reject' };
+const taskLabel = id => (XP.settings && XP.settings.config.tasks[id] ? XP.settings.config.tasks[id].label : id);
+const group = (label, ...kids) => h('div', { class: 'fld' }, h('span', {}, label), ...kids);
+
+async function loadExperimentSettings() {
+  try { XP.settings = await api('/api/experiment/config'); } catch (e) { return fail(e); }
+  if (!XP.idle) XP.idle = XP.settings.config.idle.default_variant;
+  renderPre();
+  renderExperimentEditor();
+}
+
+// ---------- before the session: condition, idle animation, task order ----------
+let XS = null;
+
+function buildExperimentSetup() {
+  const condition = (value, label) => h('button', { type: 'button', role: 'radio', 'aria-checked': 'false', onclick: () => { XP.condition = value; renderPre(); } }, label);
+  XS = {
+    on: h('input', { type: 'checkbox', checked: XP.on }),
+    condA: condition('A', 'A · Non-personalised'),
+    condB: condition('B', 'B · Personalised'),
+    idle: h('select', { 'aria-label': 'Idle animation' }, h('option', { value: 'working' }, 'Working'), h('option', { value: 'sleeping' }, 'Sleeping')),
+    presets: h('div', { class: 'row xp-wrap' }),
+    order: h('ol', { class: 'xp-order' }),
+    summary: h('p', { class: 'xp-summary', 'aria-live': 'polite' }),
+  };
+  XS.on.addEventListener('change', () => { XP.on = XS.on.checked; store.set('misty-experiment', XP.on ? '1' : '0'); renderPre(); });
+  XS.idle.addEventListener('change', () => { XP.idle = XS.idle.value; renderPre(); });
+  XS.fields = h('div', { class: 'xp-fields' },
+    group('Condition', h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Condition' }, XS.condA, XS.condB)),
+    group('Idle animation', XS.idle),
+    group('Task order', XS.presets, XS.order),
+    XS.summary);
+  return h('div', { class: 'togg' }, h('label', { class: 'check' }, XS.on, 'Run the experiment protocol'), XS.fields);
+}
+
+function renderExperimentSetup() {
+  if (!XS) return;
+  XS.fields.hidden = !XP.on;
+  setAttr(XS.condA, 'aria-checked', XP.condition === 'A');
+  setAttr(XS.condB, 'aria-checked', XP.condition === 'B');
+  if (XP.idle) XS.idle.value = XP.idle;
+
+  const presets = XP.settings ? XP.settings.config.orders : [];
+  XS.presets.replaceChildren(...presets.map((order, i) => h('button', {
+    type: 'button', class: 'sm', 'aria-pressed': String(same(order, XP.order)),
+    onclick: () => { XP.order = [...order]; renderPre(); },
+  }, `Order ${i + 1}`)));
+
+  const move = (i, by) => () => { const o = XP.order; [o[i], o[i + by]] = [o[i + by], o[i]]; renderPre(); };
+  XS.order.replaceChildren(...(XP.order || []).map((id, i) => h('li', {},
+    h('span', { class: 'mono mut' }, String(i + 1)), h('span', { class: 'grow' }, taskLabel(id)),
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Move ${taskLabel(id)} earlier`, disabled: i === 0, onclick: move(i, -1), innerHTML: icon('up') }),
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Move ${taskLabel(id)} later`, disabled: i === XP.order.length - 1, onclick: move(i, 1), innerHTML: icon('down') }))));
+
+  const problem = experimentProblem();
+  XS.summary.dataset.ok = problem ? 0 : 1;
+  setText(XS.summary, problem || `Condition ${XP.condition} (${XP.condition === 'B' ? 'personalised' : 'non-personalised'}) · ${XP.order.map(taskLabel).join(' → ')} · Idle: ${XP.idle}`);
+}
+
+// Why an experiment session cannot be started yet, or null when it can (or the protocol is switched off).
+function experimentProblem() {
+  if (!XP.on) return null;
+  if (!XP.settings) return 'Loading the experiment settings';
+  if (XP.settings.problems.length) return `Experiment settings: ${XP.settings.problems[0]}`;
+  if (!XP.condition) return 'Choose condition A or B';
+  if (!XP.order) return 'Choose a task order';
+  return null;
+}
+
+// What an experiment session adds to the session-start request.
+function experimentSessionFields(name) {
+  if (!XP.on) return {};
+  const personal = XP.condition === 'B';
+  return { protocol: 'experiment', personal, condition: XP.condition, participant_name: personal ? name : '', idle_variant: XP.idle,
+    task_order: XP.order, timeline: null, record_misty: false, record_onboard: false };
+}
+
+// The next participant gets a fresh choice of condition and order.
+function clearExperimentChoices() { XP.condition = null; XP.order = null; }
+
+// ---------- during the session: the control card ----------
+let XL = null;
+const experimentNow = () => (SS.st && SS.st.session ? SS.st.experiment : null);
+const experimentCommand = (command, extra = {}) => sact(() => api('/api/experiment/command', 'POST', { command, ...extra }));
+
+function buildExperimentCard() {
+  XL = { buttons: {}, nameFocused: false, complimentTouched: false };
+  const button = (command, label, key, cls = '') => {
+    const b = h('button', { type: 'button', class: cls, onclick: () => experimentCommand(command) }, label, key ? h('kbd', { class: 'k' }, key.toUpperCase()) : null);
+    XL.buttons[command] = b;
+    return b;
+  };
+  XL.title = h('div', { class: 'ttl', 'aria-live': 'polite' });
+  XL.sub = h('div', { class: 'sub' });
+  XL.bar = h('div', { class: 'xp-bar', hidden: true }, h('i'));
+  XL.tasks = h('div', { class: 'row xp-wrap' });
+
+  XL.name = h('input', { type: 'text', maxlength: 60, autocomplete: 'off', placeholder: 'Name, as Misty should say it', 'aria-label': 'Participant name' });
+  XL.compliment = h('input', { type: 'text', maxlength: 60, autocomplete: 'off', placeholder: 'Compliment, e.g. blue shirt', 'aria-label': 'What Misty compliments' });
+  XL.confirm = h('button', { type: 'submit', class: 'primary' }, 'Confirm');
+  XL.preview = h('p', { class: 'hint' });
+  XL.nameForm = h('form', { class: 'xp-name', hidden: true }, h('div', { class: 'row' }, XL.name, XL.compliment, XL.confirm), XL.preview);
+  XL.nameForm.addEventListener('submit', e => { e.preventDefault(); experimentCommand('confirm_name', { name: XL.name.value.trim(), compliment: XL.compliment.value.trim() }); });
+  XL.name.addEventListener('input', renderExperimentCard);
+  XL.compliment.addEventListener('input', () => { XL.complimentTouched = true; renderExperimentCard(); });
+
+  XL.taskButtons = h('div', { class: 'xp-btns' },
+    button('start_task_timer', 'Start task timer', 't'), button('task_started', 'Task started', 'g'),
+    button('task_success', 'Task successful', 'y', 'primary'), button('task_reject', 'Reject', 'x'));
+  XL.otherButtons = h('div', { class: 'row xp-wrap' },
+    button('start', 'Start experiment', null, 'primary'), button('resume', 'Resume', null, 'primary'),
+    button('mark_arrived', 'Mark arrived'), button('set_home_here', 'Set home here'), button('trigger_now', 'Trigger next task now', null, 'sm ghost'));
+  XL.buttons.trigger_now.onclick = async () => {
+    if (await ask({ title: 'Trigger the next task now?', body: 'This skips the rest of the interval. It is written to the log as a manual trigger.', ok: 'Trigger now' })) experimentCommand('trigger_now');
+  };
+  XL.card = h('section', { class: 'card xp', hidden: true, 'aria-label': 'Experiment' },
+    h('div', { class: 'hd' }, h('h2', {}, 'Experiment'), XL.tasks), XL.title, XL.sub, XL.bar, XL.nameForm, XL.taskButtons, XL.otherButtons);
+  return XL.card;
+}
+
+// [headline, detail] for the state the experiment is in.
+function describeExperiment(x) {
+  const task = x.tasks[x.task_index], left = !!task;
+  const which = task ? `Task ${x.task_index + 1} of ${x.tasks.length} · ${task.label}` : '';
+  switch (x.state) {
+    case 'READY':
+      if (x.starting) return ['Starting', 'Bringing up the camera stream and sensors. This can take a minute.'];
+      return ['Ready', x.error || 'Put Misty on her spot, facing the participant, then start the experiment.'];
+    case 'FINDING': return ['Looking for the participant', ''];
+    case 'APPROACHING': return ['Approaching the participant', which];
+    case 'GREETING': return ['Greeting', x.last_line];
+    case 'AWAITING_NAME': return ['Misty asked for the name', 'Type the name, check the compliment, then confirm.'];
+    case 'RETURNING': return ['Returning to her spot', ''];
+    case 'IDLE':
+      if (!left) return ['All tasks done', 'End the experiment when you are ready.'];
+      if (!x.timer_started) return ['Idle · timer not started', 'Start the task timer when the participant begins working.'];
+      return ['Idle', `Next: ${task.label}`];
+    case 'TASK_ASK': return [which, 'Asking'];
+    case 'TASK_RESPONSE': return [which, 'Waiting for a response'];
+    case 'TASK_ACTIVE': return [which, x.leading ? 'Leading the participant to her spot' : `In progress${x.at_home ? ', at her spot' : ''} (no time limit)`];
+    case 'TASK_THANKS': return [which, 'Saying thank you'];
+    case 'PAUSED': return ['Paused', `${x.paused || ''} · timers are frozen`];
+    default: return ['Ended', ''];
+  }
+}
+
+function renderExperimentCard() {
+  const x = experimentNow();
+  XL.card.hidden = !x;
+  if (!x) { XL.nameFocused = XL.complimentTouched = false; XL.name.value = XL.compliment.value = ''; return; }
+  const [title] = describeExperiment(x), allowed = new Set(x.allowed);
+  setText(XL.title, title);
+  setAttr(XL.card, 'data-s', x.state === 'PAUSED' ? 'paused' : x.state === 'READY' || x.state === 'IDLE' ? 'idle' : 'running');
+
+  XL.tasks.replaceChildren(...x.tasks.map((t, i) => {
+    const kind = t.outcome === 'success' ? 'done' : t.outcome ? 'held' : x.on_task && i === x.task_index ? 'running' : 'pending';
+    return h('span', { class: 'st-chip', 'data-k': kind, title: t.outcome || (kind === 'running' ? 'current' : 'pending') },
+      t.outcome === 'success' ? ic('check') : null, `${i + 1} ${t.label}`, t.outcome && t.outcome !== 'success' ? ` · ${t.outcome}` : '');
+  }));
+
+  for (const [command, b] of Object.entries(XL.buttons)) b.disabled = !allowed.has(command);
+  for (const command of ['start', 'resume', 'mark_arrived', 'set_home_here', 'trigger_now']) XL.buttons[command].hidden = !allowed.has(command);
+
+  const asking = x.state === 'AWAITING_NAME';
+  XL.nameForm.hidden = !allowed.has('confirm_name');
+  XL.nameForm.dataset.asking = asking ? 1 : 0;
+  XL.compliment.hidden = !asking;
+  setText(XL.confirm, asking ? 'Confirm' : 'Correct name');
+  if (document.activeElement !== XL.name && !asking) XL.name.value = x.participant_name;
+  if (asking && !XL.complimentTouched && x.compliment_suggestion) XL.compliment.value = x.compliment_suggestion;
+  if (asking && !XL.nameFocused) { XL.nameFocused = true; XL.name.value = x.participant_name; XL.name.focus(); }
+  const lines = XP.settings ? XP.settings.config.lines : null, name = XL.name.value.trim(), detail = XL.compliment.value.trim();
+  XL.preview.hidden = !(asking && lines);
+  if (asking && lines) {
+    const compliment = detail ? ' ' + lines.compliment.replace('{detail}', detail) : ' (no compliment: the field is empty)';
+    setText(XL.preview, `Misty will say: "${formatSay(lines.greeting_b_ack, name, true)}${compliment}"`);
+  }
+  tickExperiment();
+}
+
+// Runs four times a second: the countdown between polls.
+function tickExperiment() {
+  const x = experimentNow();
+  if (!XL || !x) return;
+  const timer = x.timer, sub = describeExperiment(x)[1];
+  XL.bar.hidden = !timer;
+  if (!timer) return setText(XL.sub, sub);
+  const left = Math.max(0, timer.remaining_s - (timer.running ? elapsed() : 0));
+  XL.bar.firstChild.style.width = (100 * left / timer.total_s) + '%';
+  XL.bar.dataset.frozen = timer.running ? 0 : 1;
+  const what = timer.kind === 'interval' ? 'next task in' : 'time left';
+  setText(XL.sub, `${sub ? sub + ' · ' : ''}${what} ${mmss(Math.ceil(left))}${timer.running ? '' : ' (frozen)'}`);
+}
+
+// A key press in a live experiment session. Returns the action to run, or null when the key is not ours.
+function experimentKeyAction(key) {
+  const x = experimentNow(), command = XP_KEYS[key];
+  if (!x || !command) return null;
+  return () => { if (x.allowed.includes(command)) experimentCommand(command); };
+}
+
+// ---------- Setup: the settings editor ----------
+const XE = { form: null, dirty: false };
+const XE_LINES = [
+  ['greeting_a', 'Greeting, condition A'], ['greeting_b_open', 'Greeting, condition B: asks the name'],
+  ['greeting_b_ack', 'After the name (B)'], ['compliment', 'Compliment (B); {detail} is what the researcher confirms'],
+  ['ask_foot_button', 'Task: foot button'], ['ask_head_pat', 'Task: head pat'], ['ask_letter', 'Task: letter'], ['ask_queen', 'Task: Queen of hearts'],
+  ['follow_me', 'When she starts leading'], ['thanks', 'Thanks after a completed task'],
+];
+const XE_NUMBERS = [
+  ['timings', 'task_interval_s', 'Interval between tasks (s)'], ['timings', 'response_window_s', 'Response window (s)'],
+  ['timings', 'find_timeout_s', 'Give up finding the participant after (s)'],
+  ['nav', 'drive_speed', 'Drive speed home (%)'], ['nav', 'turn_speed', 'Turn speed (%)'], ['nav', 'lead_speed_scale', 'Speed when leading (× drive speed)'],
+  ['idle', 'sound_volume', 'Idle sound volume'],
+];
+const XE_LISTS = [['working_eyes', 'Working: eye images'], ['working_sounds', 'Working: sounds']];
+
+function renderExperimentEditor() {
+  const root = $('#xp-set');
+  if (!root || !XP.settings || XE.dirty) return lockExperimentEditor();
+  const c = structuredClone(XP.settings.config), touch = () => { XE.dirty = true; lockExperimentEditor(); };
+  XE.form = c;
+  const text = (obj, key, label, placeholder) => h('label', { class: 'fld' }, label, h('input', { type: 'text', value: obj[key], placeholder, oninput: e => { obj[key] = e.target.value; touch(); renderLinePreviews(); } }), h('small', { 'data-line': key }));
+  const number = (obj, key, label) => h('label', { class: 'fld' }, label, h('input', { type: 'number', step: 'any', value: obj[key], oninput: e => { obj[key] = e.target.valueAsNumber; touch(); } }));
+  const list = (obj, key, label) => h('label', { class: 'fld' }, label, h('input', { type: 'text', value: obj[key].join(', '), placeholder: 'File names, separated by commas', oninput: e => { obj[key] = e.target.value.split(',').map(s => s.trim()).filter(Boolean); touch(); } }));
+  const timings = (interval, window_) => () => { c.timings.task_interval_s = interval; c.timings.response_window_s = window_; XE.dirty = true; renderExperimentEditorForm(); };
+  XE.build = () => [
+    h('h3', {}, 'Lines'), h('p', { class: 'hint' }, '{name} is the participant\'s name: spoken in condition B, left out in A.'),
+    h('div', { class: 'xp-grid' }, ...XE_LINES.map(([key, label]) => text(c.lines, key, label))),
+    h('h3', {}, 'Timings and driving'),
+    h('div', { class: 'row xp-wrap' }, h('button', { type: 'button', class: 'sm', onclick: timings(180, 30) }, 'Standard: 180 s and 30 s'), h('button', { type: 'button', class: 'sm', onclick: timings(20, 10) }, 'Rehearsal: 20 s and 10 s')),
+    h('div', { class: 'xp-grid narrow' }, ...XE_NUMBERS.map(([section, key, label]) => number(c[section], key, label))),
+    h('h3', {}, 'Idle animation'),
+    h('div', { class: 'xp-grid' },
+      h('label', { class: 'fld' }, 'Default', h('select', { onchange: e => { c.idle.default_variant = e.target.value; touch(); } },
+        ...['working', 'sleeping'].map(v => h('option', { value: v, selected: c.idle.default_variant === v }, v)))),
+      ...XE_LISTS.map(([key, label]) => list(c.idle, key, label)), text(c.idle, 'sleeping_eyes', 'Sleeping: eye image'), text(c, 'off_duty_eyes', 'Eyes after End experiment'),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: c.greeting_wave, onchange: e => { c.greeting_wave = e.target.checked; touch(); } }), 'Wave when greeting')),
+    h('p', { class: 'hint' }, 'Tasks and the four preset orders are edited in var/ui_config.json under "experiment".'),
+  ];
+  renderExperimentEditorForm();
+}
+
+function renderExperimentEditorForm() {
+  $('#xp-set').replaceChildren(...XE.build());
+  renderLinePreviews();
+  lockExperimentEditor();
+}
+
+// Under each line: how it is spoken in A and in B.
+function renderLinePreviews() {
+  for (const el of $$('#xp-set [data-line]')) {
+    const line = XE.form.lines[el.dataset.line];
+    if (typeof line !== 'string' || !line.includes('{name}')) { el.textContent = ''; continue; }
+    el.textContent = `A: ${formatSay(line, '', false)}   B: ${formatSay(line, 'Alex', true)}`;
+  }
+}
+
+function lockExperimentEditor() {
+  const live = !!(SS.st && SS.st.session), save = $('#xp-save'), state = $('#xp-set-state'), err = $('#xp-err');
+  if (!save || !XP.settings) return;
+  save.disabled = live || !XE.dirty;
+  save.title = live ? 'Not while a session is active: a session keeps the settings it started with' : '';
+  const problems = XP.settings.problems;
+  err.hidden = !problems.length; err.textContent = problems.join(' · ');
+  state.textContent = XE.dirty ? 'unsaved changes' : problems.length ? 'has problems: the defaults are used' : 'saved';
+}
+
+async function saveExperimentSettings() {
+  const { timings, nav, idle, lines, greeting_wave, off_duty_eyes } = XE.form;
+  cfg.experiment = { ...(cfg.experiment || {}), timings, nav, idle, lines, greeting_wave, off_duty_eyes };
+  await putCfg();
+  XE.dirty = false;
+  await loadExperimentSettings();
+  toast(XP.settings.problems.length ? 'Saved, but the settings have problems' : 'Experiment settings saved', XP.settings.problems.length > 0);
+}
+
+function bindExperimentEditor() {
+  $('#xp-save').addEventListener('click', e => act(e.currentTarget, saveExperimentSettings));
+  $('#xp-revert').addEventListener('click', () => { XE.dirty = false; renderExperimentEditor(); });
+}
+
+// ---------- after the session: the tasks table in the summary ----------
+function experimentSummaryCard(rows) {
+  const seconds = v => (v === '' || v == null ? '–' : `${(+v).toFixed(1)} s`);
+  const cell = (tag, text) => h(tag, {}, text);
+  return h('section', { class: 'card' }, h('h2', {}, 'Tasks'),
+    h('table', { class: 'xp-table' },
+      h('thead', {}, h('tr', {}, ...['#', 'Task', 'Outcome', 'Completed by', 'Response', 'Paused'].map(t => cell('th', t)))),
+      h('tbody', {}, ...rows.filter(r => r.position !== '0').map(r => h('tr', {},
+        cell('td', r.position), cell('td', taskLabel(r.task)), cell('td', r.outcome || 'not finished'),
+        cell('td', r.completion_source.replace('sensor:', '').replace(/:/g, ' ') || '–'), cell('td', seconds(r.response_latency_s)), cell('td', seconds(r.paused_s)))))),
+    h('p', { class: 'hint' }, 'Response is the time from the end of the ask to Task started or the outcome, without paused time. tasks.csv has every timestamp.'));
+}

@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/ui/style.css">
 <script>try { const t = localStorage.getItem('misty-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) { /* storage blocked */ }</script>
 <script src="/ui/app.js" defer></script>
+<script src="/ui/experiment.js" defer></script>
 <script src="/ui/session.js" defer></script>
 </head>
 <body>
@@ -223,6 +224,13 @@
     <p class="hint">Battery minimum is the pre-flight pass level. Drive cap limits cue and manual drive speed while a session is active.</p>
     <p class="err" id="ss-err" role="alert" hidden></p>
     <div class="row"><span class="grow"></span><button type="button" class="primary sm" id="ss-save">Save settings</button></div>
+  </section>
+
+  <section class="panel xpset" aria-labelledby="h-xpset">
+    <header><h2 id="h-xpset">Experiment</h2><span class="readout" id="xp-set-state"></span></header>
+    <div class="xp-set" id="xp-set"><p class="hint">Waiting for the server.</p></div>
+    <p class="err" id="xp-err" role="alert" hidden></p>
+    <div class="row"><span class="grow"></span><button type="button" class="sm" id="xp-revert">Revert</button><button type="button" class="primary sm" id="xp-save" disabled>Save experiment settings</button></div>
   </section>
 
   <details class="panel tuning" id="tuning">

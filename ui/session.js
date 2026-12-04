@@ -209,6 +209,7 @@ hooks.key = e => {
   let act = null;
   const dg = /^(?:Digit|Numpad)([1-9])$/.exec(e.code), k = e.key.toLowerCase();
   if (dg) act = () => doMark(dg[1]);
+  else if (experimentKeyAction(k)) act = experimentKeyAction(k);
   else if (reentryVisible() && 'crkq'.includes(k) && k.length === 1) {
     const btn = L.re[k]; if (btn && !btn.disabled) act = () => btn.click();
     else act = () => {}; // key is claimed by the re-entry block even when its button is off
@@ -317,11 +318,10 @@ function buildLive() {
   L.endBtn = h('button', { type: 'button', class: 'danger', onclick: endSession }, 'End session');
   L.foot.append(L.fP, L.fM, L.fC, L.fT, h('span', {}, 'Session ', L.fS), L.meter, L.lapBtn, h('span', { class: 'grow' }), L.endBtn);
 
-  L.nowCol = h('div', { class: 'col', 'aria-label': 'Now' }, banner, re, respCard, msCard);
-  root.append(h('div', { class: 'sgrow' }, h('div', { class: 'live' },
-    L.nowCol,
-    h('div', { class: 'col', 'aria-label': 'Timeline' }, tlCard),
-    h('div', { class: 'col rail', 'aria-label': 'Cues and robot' }, cueCard, robotCard)), buildEvCard()), L.foot);
+  L.nowCol = h('div', { class: 'col', 'aria-label': 'Now' }, buildExperimentCard(), banner, re, respCard, msCard);
+  L.tlCol = h('div', { class: 'col', 'aria-label': 'Timeline' }, tlCard);
+  L.grid = h('div', { class: 'live' }, L.nowCol, L.tlCol, h('div', { class: 'col rail', 'aria-label': 'Cues and robot' }, cueCard, robotCard));
+  root.append(h('div', { class: 'sgrow' }, L.grid, buildEvCard()), L.foot);
   buildCueBoard();
 }
 
@@ -343,7 +343,9 @@ function describeStep(s) {
 const macroById = id => macros().find(m => m.id === id);
 
 function renderLive() {
-  const st = SS.st, tl = st.timeline, run = st.cue.running, paused = pausedNow(), ses = st.session;
+  const st = SS.st, tl = st.timeline, run = st.cue.running, paused = pausedNow(), ses = st.session, xp = !!st.experiment;
+  L.banner.hidden = L.tlCol.hidden = xp; setAttr(L.grid, 'data-xp', xp ? 1 : 0);
+  renderExperimentCard();
   // banner
   let state, ttl, sub = '', ticks = null, tag = false;
   if (run) {
@@ -386,9 +388,10 @@ function renderLive() {
   }
   renderResp(); renderMilestones(); renderTimeline(); renderCues(); renderPreview(); renderMini(); renderEvCard();
   setText(L.fP, ''); L.fP.replaceChildren(h('b', {}, ses.participant), ses.participant_name ? ` (${ses.participant_name})` : '');
-  setText(L.fM, ses.personal ? 'Mode: Personal' : 'Mode: Not personal');
+  setText(L.fM, xp ? '' : ses.personal ? 'Mode: Personal' : 'Mode: Not personal');
   setText(L.fC, ses.condition ? `Condition ${ses.condition}` : 'No condition');
-  setText(L.fT, ses.timeline ? `Timeline ${ses.timeline}` : 'No timeline');
+  setText(L.fT, xp ? `Idle: ${ses.idle_variant}` : ses.timeline ? `Timeline ${ses.timeline}` : 'No timeline');
+  setText(L.endBtn, xp ? 'End experiment' : 'End session');
   const wantRestart = lap.wanted && !lap.active;
   L.lapBtn.hidden = !wantRestart; L.meter.hidden = !lap.active;
   tick();
@@ -565,15 +568,16 @@ async function stillLoop() {
   finally { SS.still.busy = false; if (SS.pvMode === 'still') SS.still.t = setTimeout(stillLoop, 1500); }
 }
 function renderPreview() {
-  const rec = SS.st.recording.misty.state === 'recording';
+  const rec = SS.st.recording.misty.state === 'recording', tracking = !!SS.st.experiment;
   setHtmlOnce(L.pvBtn, SS.pvOn ? 'on' : 'off', () => [ic(SS.pvOn ? 'pause' : 'play'), SS.pvOn ? 'Hide preview' : 'Show preview']);
-  setAttr(L.pvBtn, 'aria-pressed', SS.pvOn);
-  let mode = !SS.pvOn ? 'off' : rec && performance.now() - SS.pvFail > 5000 ? 'stream' : 'still';
+  setAttr(L.pvBtn, 'aria-pressed', SS.pvOn); L.pvBtn.hidden = tracking;
+  let mode = !SS.pvOn || tracking ? 'off' : rec && performance.now() - SS.pvFail > 5000 ? 'stream' : 'still';
   if (mode !== SS.pvMode) {
     SS.pvMode = mode; clearTimeout(SS.still.t);
     if (mode === 'stream') { L.pvImg.dataset.mode = 'stream'; L.pvImg.src = '/api/study/preview.mjpg?_=' + Date.now(); L.pvOv.textContent = ''; }
     else { L.pvImg.dataset.mode = ''; L.pvImg.removeAttribute('src'); L.pvOv.textContent = mode === 'off' ? 'Preview hidden' : 'Waiting for the first frame'; if (mode === 'still') stillLoop(); }
   }
+  L.pv.hidden = tracking; // the camera is busy with face tracking
   setText(L.pvTag, mode === 'stream' ? 'Live · from recording' : mode === 'still' ? 'Still, 1.5 s refresh' : 'Hidden');
 }
 function renderMini() {
@@ -595,6 +599,7 @@ function tick() {
   if (SS.st) { renderClock(); renderLapPill(); }
   if (MODE !== 'session' || !L || SS.view !== 'live' || !SS.st) return;
   const st = SS.st, tl = st.timeline, ses = st.session;
+  tickExperiment();
   if (L.nextRow) {
     const cd = $('.cd', L.nextRow.chipW), e = L.nextRow.e;
     if (cd) {
@@ -937,7 +942,10 @@ function buildSumTrack(s) {
 
 // ---------- ending a session ----------
 async function endSession() {
-  const ok = await ask({ title: 'End this session?', body: 'This stops the Misty and laptop recordings and writes the CSV exports. The session cannot be re-opened afterwards.', ok: 'End session', danger: true });
+  const xp = !!(SS.st && SS.st.experiment);
+  const ok = await ask(xp
+    ? { title: 'End the experiment?', body: 'Misty stops where she is and goes off duty. The recordings stop and the CSV exports are written. The session cannot be re-opened afterwards.', ok: 'End experiment', danger: true }
+    : { title: 'End this session?', body: 'This stops the Misty and laptop recordings and writes the CSV exports. The session cannot be re-opened afterwards.', ok: 'End session', danger: true });
   if (!ok) return;
   L.endBtn.disabled = true;
   try {
@@ -971,7 +979,8 @@ async function openPast(s) {
 async function fillSummary(sum, rec) {
   try {
     const get = async f => { const r = await fetch(`/api/study/sessions/${sum.id}/${f}`, { cache: 'no-store' }); if (!r.ok) throw new Error(f + ': HTTP ' + r.status); return r.text(); };
-    const [evT, cuT, meta, evJ, seT, lvJ] = await Promise.all([get('events.csv'), get('cues.csv'), get('meta.json'), get('events.json').catch(() => null), get('sensors.csv').catch(() => null), get('audio_levels.json').catch(() => null)]);
+    const [evT, cuT, meta, evJ, seT, lvJ, taT] = await Promise.all([get('events.csv'), get('cues.csv'), get('meta.json'), get('events.json').catch(() => null), get('sensors.csv').catch(() => null), get('audio_levels.json').catch(() => null), get('tasks.csv').catch(() => null)]);
+    sum.tasks = taT ? parseCsv(taT) : null;
     const rows = parseCsv(evT), det = r => { try { return r.detail ? JSON.parse(r.detail) : {}; } catch { return {}; } };
     const undone = new Set(rows.filter(r => r.type === 'mark_undo').map(r => String(det(r).mark_seq)));
     sum.duration = Math.max(0, ...rows.map(r => +r.t_session || 0));
@@ -989,6 +998,7 @@ async function fillSummary(sum, rec) {
     const fl = (name, bytes, note) => sum.files.push({ name, bytes, note });
     fl('events.csv', new Blob([evT]).size); fl('cues.csv', new Blob([cuT]).size);
     if (seT != null) fl('sensors.csv', new Blob([seT]).size, 'one row per contact or episode');
+    if (taT) fl('tasks.csv', new Blob([taT]).size, 'experiment: one row per task, with outcome and latency');
     fl('meta.json', new Blob([meta]).size);
     fl('events.jsonl', null, 'append-only log, never rewritten');
     if (rec && rec.misty.file && rec.misty.file.includes(sum.id)) sum.dir = rec.misty.file.replace(/[\\/][^\\/]*$/, ''); // misty.mp4 itself is in the Audio card
@@ -1046,17 +1056,20 @@ function renderSummary() {
     !s.loading && !s.error ? h('section', { class: 'card' }, h('h2', {}, 'Response marks'),
       Object.keys(s.marks).length ? h('ul', { class: 'files' }, ...Object.entries(s.marks).map(([k, n]) => h('li', {}, h('span', {}, k), h('b', { class: 'mono' }, '× ' + n)))) : h('p', { class: 'mut' }, 'No marks were logged.'),
       s.undone ? h('p', { class: 'hint' }, `${s.undone} undone mark${s.undone > 1 ? 's' : ''} excluded here, kept in the log.`) : null) : null,
+    !s.loading && !s.error && s.tasks ? experimentSummaryCard(s.tasks) : null,
     !s.loading && !s.error && s.evs ? (s.trackCard || (s.trackCard = buildSumTrack(s))) : null,
     !s.loading && !s.error && (s.afiles || []).some(f => audioRank(f.name) >= 0) ? (s.audioCard || (s.audioCard = h('section', { class: 'card' }), fillAudio(s), s.audioCard)) : null,
     h('section', { class: 'card' }, h('h2', {}, 'Files'),
       h('ul', { class: 'files' }, ...(s.files || []).map(f => h('li', {}, h('span', { class: 'mono' }, f.name), h('span', { class: 'sz' }, fmtBytes(f.bytes)), h('span', { class: 'mut' }, f.note || '')))),
-      h('div', { class: 'pre-actions' }, link('events.csv'), link('cues.csv'), s.hasSensors ? link('sensors.csv') : null),
+      h('div', { class: 'pre-actions' }, link('events.csv'), link('cues.csv'), s.hasSensors ? link('sensors.csv') : null, s.tasks ? link('tasks.csv') : null),
       h('div', { class: 'pathbox' }, h('code', {}, path), h('button', { type: 'button', class: 'sm', onclick: () => navigator.clipboard.writeText(path).then(() => toast('Path copied'), () => toast('Copy failed: select the path and copy it', true)) }, ic('copy'), 'Copy')),
       s.dir ? null : h('p', { class: 'hint' }, 'The data folder is where the server was started (MISTY_UI_DATA_DIR or the project folder).'))));
 }
 
 // ---------- pre-flight ----------
-const ITEMS = [['robot', 'Robot'], ['battery', 'Battery'], ['volume', 'Volume'], ['events', 'Event stream'], ['sensors', 'Sensors'], ['disk', 'Disk space'], ['misty_recording', 'Misty recording'], ['misty_mic', 'Misty mic'], ['onboard_audio', 'On-robot audio'], ['laptop_recording', 'Laptop recording']];
+const ITEMS = [['robot', 'Robot'], ['battery', 'Battery'], ['volume', 'Volume'], ['events', 'Event stream'], ['sensors', 'Sensors'], ['disk', 'Disk space'], ['misty_recording', 'Misty recording'], ['misty_mic', 'Misty mic'], ['onboard_audio', 'On-robot audio'], ['laptop_recording', 'Laptop recording'],
+  ['experiment', 'Experiment settings'], ['odometry', 'Odometry'], ['vision_model', 'Vision model']];
+const EXPERIMENT_ITEMS = ['experiment', 'odometry', 'vision_model'];
 function buildPre() {
   PF.recM = store.get('misty-rec-m') !== '0'; PF.recO = store.get('misty-rec-o') !== '0'; PF.recL = store.get('misty-rec-l') === '1';
   const f = {};
@@ -1094,10 +1107,13 @@ function buildPre() {
   f.recO.addEventListener('change', () => { PF.recO = f.recO.checked; store.set('misty-rec-o', PF.recO ? '1' : '0'); renderPre(); });
   f.cam.addEventListener('change', () => store.set('misty-cam', f.cam.value)); f.mic.addEventListener('change', () => store.set('misty-mic', f.mic.value));
   f.pid.addEventListener('input', () => renderPre()); f.name.addEventListener('input', () => renderPre()); f.tl.addEventListener('change', () => { PF.timeline = f.tl.value; });
-  const form = h('section', { class: 'card' }, h('h2', {}, 'Session'), fld('Participant ID', f.pid, f.pidErr),
-    fld('Name', f.name), fld('Misty mode', f.modeSeg, f.modeHint),
-    fld('Condition', f.cond), h('datalist', { id: 'dl-cond' }), fld('Timeline', f.tl), fld('Notes', f.notes),
-    h('div', { class: 'togg' }, h('label', { class: 'check' }, f.recM, 'Record Misty (video and audio)'), h('label', { class: 'check sub' }, f.recO, 'Also record audio on Misty (no Wi-Fi dropouts)'), h('label', { class: 'check' }, f.recL, 'Record laptop (camera and microphone)'), f.devs));
+  f.nameFld = fld('Name', f.name, h('small', {}, 'Optional: Misty asks for it, and you can type it during the greeting.'));
+  f.modeFld = fld('Misty mode', f.modeSeg, f.modeHint); f.condFld = fld('Condition', f.cond); f.tlFld = fld('Timeline', f.tl);
+  f.recMLbl = h('label', { class: 'check' }, f.recM, 'Record Misty (video and audio)'); f.recOLbl = h('label', { class: 'check sub' }, f.recO, 'Also record audio on Misty (no Wi-Fi dropouts)');
+  f.recNote = h('p', { class: 'hint', hidden: true }, "Misty's camera is not recorded in an experiment session: face tracking needs the stream.");
+  const form = h('section', { class: 'card' }, h('h2', {}, 'Session'), fld('Participant ID', f.pid, f.pidErr), buildExperimentSetup(),
+    f.nameFld, f.modeFld, f.condFld, h('datalist', { id: 'dl-cond' }), f.tlFld, fld('Notes', f.notes),
+    h('div', { class: 'togg' }, f.recMLbl, f.recOLbl, f.recNote, h('label', { class: 'check' }, f.recL, 'Record laptop (camera and microphone)'), f.devs));
   const chk = h('section', { class: 'card' }, h('div', { class: 'hd' }, h('h2', {}, 'Pre-flight checks'), f.run), f.list, f.summary,
     h('div', { class: 'pre-actions' }, f.start, f.anyway));
   $('#s-pre').append(h('div', { class: 'pre' }, f.resume, form, chk, h('section', { class: 'card span' }, h('h2', {}, 'Recent sessions'), f.recent)));
@@ -1122,12 +1138,14 @@ async function loadRecent() {
 }
 const pidOk = () => PID_RE.test(PRE.pid.value.trim());
 function itemsView() {
-  const out = {};
+  const out = {}, recM = PF.recM && !XP.on; // an experiment session never records Misty's camera
   for (const [k] of ITEMS) {
     let it = PF.items && PF.items[k];
-    if (k === 'misty_recording' && !PF.recM) it = { off: 1, detail: 'Recording is switched off, so this is not required' };
-    if (k === 'misty_mic' && !PF.recM) it = { off: 1, detail: 'Misty recording is switched off, so this is not required' };
-    if (k === 'onboard_audio' && !(PF.recM && PF.recO)) it = { off: 1, detail: 'On-robot recording is switched off, so this is not required' };
+    if (k === 'misty_recording' && !recM) it = { off: 1, detail: 'Recording is switched off, so this is not required' };
+    if (k === 'misty_mic' && !recM) it = { off: 1, detail: 'Misty recording is switched off, so this is not required' };
+    if (k === 'onboard_audio' && !(recM && PF.recO)) it = { off: 1, detail: 'On-robot recording is switched off, so this is not required' };
+    if (EXPERIMENT_ITEMS.includes(k) && !XP.on) it = { off: 1, detail: 'Only for experiment sessions' };
+    if (k === 'vision_model' && XP.on && XP.condition !== 'B') it = { off: 1, detail: 'Only condition B gets a compliment' };
     if (k === 'laptop_recording' && !PF.recL) it = { off: 1, detail: 'Recording is switched off, so this is not required' };
     out[k] = it ? (it.off ? { s: 'off', d: it.detail } : { s: it.ok ? 'ok' : 'fail', d: it.detail, path: it.path }) : { s: PF.running ? 'run' : 'idle', d: PF.running ? 'Checking' : 'Not checked yet' };
   }
@@ -1158,6 +1176,9 @@ function renderPre() {
   }
   if (st && st.audio) f.mini.firstChild.style.width = (dbc(st.audio.level_db) + 60) / 60 * 100 + '%';
   f.recO.disabled = !PF.recM;
+  renderExperimentSetup();
+  f.modeFld.hidden = f.condFld.hidden = f.tlFld.hidden = f.recMLbl.hidden = f.recOLbl.hidden = XP.on; f.recNote.hidden = !XP.on;
+  f.nameFld.hidden = XP.on && XP.condition !== 'B'; f.nameFld.lastChild.hidden = !XP.on;
   f.modeSeg.dataset.val = PF.personal ? 'personal' : 'not_personal';
   f.modePers.setAttribute('aria-checked', String(PF.personal));
   f.modeNon.setAttribute('aria-checked', String(!PF.personal));
@@ -1166,10 +1187,10 @@ function renderPre() {
   const required = ITEMS.map(([k]) => iv[k]).filter(x => x.s !== 'off'), ran = PF.ran;
   const allOk = ran && required.every(x => x.s === 'ok'), bad = required.filter(x => x.s === 'fail').length;
   setText(f.summary, PF.running ? 'Running checks. The Misty recording test takes a few seconds.' : !ran ? 'Run the checks before starting.' : allOk ? `All checks passed ${mmss((performance.now() - PF.at) / 1000)} ago.` : `${bad} check${bad === 1 ? '' : 's'} failed. Fix them and run again, or start anyway with a reason.`);
-  const okId = pidOk();
+  const okId = pidOk(), xpProblem = experimentProblem();
   f.pidErr.hidden = okId || !f.pid.value.trim(); f.pid.setAttribute('aria-invalid', !f.pidErr.hidden);
-  f.run.disabled = PF.running; f.start.disabled = !(okId && allOk) || PF.running; f.anyway.disabled = !okId || PF.running || allOk;
-  f.start.title = !okId ? 'Enter a participant ID' : !allOk ? 'All checks must pass' : '';
+  f.run.disabled = PF.running; f.start.disabled = !(okId && allOk) || PF.running || !!xpProblem; f.anyway.disabled = !okId || PF.running || allOk || !!xpProblem;
+  f.start.title = !okId ? 'Enter a participant ID' : xpProblem || (!allOk ? 'All checks must pass' : '');
   f.run.setAttribute('aria-busy', PF.running);
 }
 function volumeControl() {
@@ -1188,7 +1209,7 @@ async function runChecks() {
   if (PF.running) return;
   PF.running = true; PF.items = null; PF.ran = false; renderPre();
   try {
-    const [srv, lp] = await Promise.all([api('/api/study/preflight', 'POST', {}, 40000), PF.recL ? lap.test(3000) : null]);
+    const [srv, lp] = await Promise.all([api('/api/study/preflight', 'POST', XP.on ? { protocol: 'experiment' } : {}, 40000), PF.recL ? lap.test(3000) : null]);
     PF.items = { ...srv.items }; if (lp) PF.items.laptop_recording = lp;
     PF.at = performance.now(); PF.ran = true;
   } catch (e) { fail(e); }
@@ -1208,10 +1229,10 @@ async function startSession(anyway) {
     if (PF.recL) stream = await lap.acquire();
     const body = { participant: f.pid.value.trim(), participant_name: f.name.value.trim(), personal: !!PF.personal,
       condition: f.cond.value.trim(), timeline: f.tl.value || null, notes: f.notes.value.trim(), record_misty: PF.recM, record_onboard: PF.recM && PF.recO,
-      preflight: { items: PF.items || {}, override_reason: reason || null } };
+      preflight: { items: PF.items || {}, override_reason: reason || null }, ...experimentSessionFields(f.name.value.trim()) };
     await api('/api/study/session/start', 'POST', body);
     if (stream) lap.begin(stream, 0);
-    PF.items = null; PF.ran = false; kick(); loadRecent();
+    PF.items = null; PF.ran = false; clearExperimentChoices(); kick(); loadRecent();
   } catch (e) {
     if (stream) stream.getTracks().forEach(t => t.stop());
     fail(new Error((PF.recL && !stream ? 'Laptop camera or microphone: ' : '') + e.message + (PF.recL && !stream ? '. Switch off "Record laptop" to start without it.' : '')));
@@ -1421,6 +1442,7 @@ function renderSetupSettings() {
 }
 function lockSettings() {
   const live = !!(SS.st && SS.st.session), b = $('#ss-save');
+  lockExperimentEditor();
   if (b && b.disabled !== live) { b.disabled = live; b.title = live ? 'Not while a session is active: the log refers to these codes and milestones' : ''; }
 }
 function ssRender() {
@@ -1463,7 +1485,8 @@ function bindSettings() {
 
 // ---------- boot ----------
 buildShell();
-bindTimelineEditor(); bindSettings();
+bindTimelineEditor(); bindSettings(); bindExperimentEditor();
+loadExperimentSettings();
 $$('[data-ic]').forEach(e => { if (!e.innerHTML) e.innerHTML = icon(e.dataset.ic); });
 if (MODE === 'session') renderAll();
 pollStudy();
