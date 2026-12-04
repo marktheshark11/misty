@@ -126,14 +126,24 @@ Audio:
 
 Limits: Misty recording and `scripts/run_remote.py` cannot run at the same time, because both use Misty's camera stream. The panel plays no sounds itself; audio steps and the Play button use Misty's speaker.
 
+### Running the experiment
+
+The between-subjects experiment (condition A: non-personalised, condition B: personalised) runs from the Session tab: tick "Run the experiment protocol", choose the condition, the task order and the idle animation, start the session and press Start experiment. Misty greets the participant, returns to her spot, and from Start task timer on approaches every 3 minutes with one of four tasks. [`docs/experiment_protocol.md`](docs/experiment_protocol.md) is the step-by-step guide, including what to check on the robot before the first participant and what to do when she pauses.
+
+- Wording, timings and idle assets are edited under Setup → Experiment and stored in `var/ui_config.json` under `experiment`. Tasks and the four preset orders are edited in that file directly.
+- An experiment session does not record Misty's camera: face tracking uses the stream. Laptop recording works as usual.
+- Each session also writes `tasks.csv`, one row per task with outcome and latencies.
+- `scripts/check_odometry.py` checks the sensors the way home relies on; `scripts/run_idle.py working|sleeping` plays an idle animation by itself.
+- `MISTY_EXPERIMENT_PERCEPTOR=onboard` makes the experiment use Misty's own face detection instead of the PC face tracker, for rehearsals with `tests/fake_misty.py`.
+
 ## Project files
 
-- [`docs/state_machine.md`](docs/state_machine.md), [`docs/error_handling.md`](docs/error_handling.md), and [`docs/PRODUCT.md`](docs/PRODUCT.md) describe the behavior and study requirements.
+- [`docs/state_machine.md`](docs/state_machine.md), [`docs/error_handling.md`](docs/error_handling.md), and [`docs/PRODUCT.md`](docs/PRODUCT.md) describe the behavior and study requirements. [`docs/experiment_protocol.md`](docs/experiment_protocol.md) is the guide to running the experiment.
 - `src/misty_app/config.py` defines environment settings and the 19 approach knobs. The panel saves overrides in `var/knobs.json`.
 - `src/misty_app/robot/` owns hardware commands for the base, head, arms, eyes, voice, camera, and sensors.
 - `src/misty_app/perception/` converts on-board events or PC camera frames into face observations. `pc_vision/` contains the OpenCV and RTSP stack.
-- `src/misty_app/behaviours/` runs scanning, approach, greeting, and the six-state interaction.
-- `src/misty_app/study/` owns session recovery, logs, cues, timeline, sensor monitoring, recording, and preflight checks.
+- `src/misty_app/behaviours/` runs scanning, approach, greeting, and the six-state interaction. For the experiment it also holds the state machine (`experiment.py`), its settings (`experiment_config.py`), the way home (`navigator.py`), the approach to the participant (`participant_approach.py`) and the idle animations (`idle.py`).
+- `src/misty_app/study/` owns session recovery, logs, cues, timeline, sensor monitoring, recording, and preflight checks. `experiment.py` runs the experiment inside the panel.
 - `src/misty_app/panel/` serves the HTTP API and runs behavior scripts. The UI remains in `ui/`.
 - `scripts/` contains the command-line entry points. `tests/fake_misty.py` and `tests/test_server.py` exercise the control panel without a robot.
 

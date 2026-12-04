@@ -44,7 +44,7 @@ does (gets up, presses, follows, ignores): a room view shows that better than Mi
 own camera, which only sees the participant while she is facing them. Choose (a) if you
 want faces or gaze during the ask.
 
-> **Answer:**
+> **Answer: There is no need to record video from Misty's own camera beyond doing the compliment**
 
 ### Q2 · What is the room layout, and how exactly must she return?
 
@@ -82,7 +82,7 @@ corner", say within 40 cm, is good enough, EXP-22 can be dropped now.
 along; chair 2 to 3 m from the spot in a straight line with nothing on the floor
 between; card table to the side of the spot, not behind it.
 
-> **Answer:**
+> **Answer: She will be at least 3m away from the participant on start and at least 1m away from the nearest wall facing the participant. Participants are expected to sit on the floor. She should stop using the current distance of around 50cm. The card table is close enough to her idle spot that she doesn't need to approach specifically that.**
 
 ### Q3 · Is the team happy for the experiment to run inside the panel process?
 
@@ -99,7 +99,7 @@ sensor presses that complete tasks, and every step written to the session log.
 
 **Recommendation.** (a).
 
-> **Answer:**
+> **Answer: Yeah let's do a**
 
 ### Q4 · When is the pilot, and who is building?
 
@@ -123,7 +123,7 @@ the date is closer than that, something has to go, and it is better chosen now.
 What I would not cut: the two spikes, STOP and pause (EXP-14), the remembered-position
 approach (EXP-06), `tasks.csv` (EXP-19) and the rehearsals (EXP-21).
 
-> **Answer:**
+> **Answer: Bro do not fucking remove the generated compliment. It's already done and the basis of everything wtf. We can remove suggested task order yeh. Have the rebuild tho.**
 
 ---
 
@@ -151,7 +151,7 @@ Also needed either way:
 
 **Recommendation.** (b), if you will randomise in advance anyway.
 
-> **Answer:**
+> **Answer: A is good enough**
 
 ### Q6 · Tasks 2 and 4: when does Misty start leading? (README 1) · EXP-12
 
@@ -164,7 +164,7 @@ Both are built unless you decide now; deciding removes one code path and its tes
 
 **Recommendation.** (a).
 
-> **Answer:**
+> **Answer: Let's do a**
 
 ### Q7 · Compliment in B: generated, fixed, or confirmed? (README 2) · EXP-13
 
@@ -178,7 +178,7 @@ Both are built unless you decide now; deciding removes one code path and its tes
 what "personalised" means in your design; (b) if the compliment is only there to be
 warm. I would avoid (a) on its own.
 
-> **Answer:**
+> **Answer: Let's do c**
 
 ### Q8 · What personal data may be stored? (README 6) · EXP-13, EXP-19
 
@@ -193,7 +193,7 @@ Three things to check against the consent form and data plan:
   `var/recent_images/` and overwritten at the next participant.
 - **Video and audio** of the participant, from Misty, the laptop, or both (Q1).
 
-> **Answer:**
+> **Answer: All these are ok**
 
 ### Q9 · What exactly counts as completing each task? · EXP-12, EXP-19
 
@@ -211,7 +211,7 @@ and are exact; for tasks 3 and 4 they include the researcher's reaction time. Th
 the same in both conditions, so it does not bias A against B, but it does affect
 comparisons between tasks.
 
-> **Answer:**
+> **Answer: Assumptions are ok**
 
 ### Q10 · What happens at the end? (README 3, 4) · EXP-11, EXP-15
 
@@ -222,7 +222,7 @@ comparisons between tasks.
 | Does she say goodbye? | No, unless you write a line. |
 | Does End experiment also end the session and export? | No. It offers to, so a debrief can still be recorded. |
 
-> **Answer:**
+> **Answer: End experiment ends the session and exports. Otherwise assumption is ok**
 
 ---
 

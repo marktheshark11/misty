@@ -161,3 +161,24 @@ Cleanup is best effort. In particular:
 - General exceptions in the main loop are not caught for continued operation: cleanup is attempted and the exception propagates.
 - Not every SDK call checks HTTP status. Eye-display futures submitted by `FaceSession.set_eyes()` are not inspected for errors.
 - Most failures are reported with `print()`; the project does not configure persistent error logs.
+
+## Experiment protocol
+
+The experiment (`src/misty_app/behaviours/experiment.py`, run by `src/misty_app/study/experiment.py`) never tries to recover by itself. Anything it cannot handle moves it to `PAUSED`, where the wheels are stopped, speech is cut, the idle animation ends and both timers are frozen. The researcher then chooses Resume, Mark arrived, Set home here or End experiment.
+
+| Situation | Handling |
+| --- | --- |
+| STOP is pressed | The panel's stop hook pauses the experiment. STOP leaves Misty's camera services alone while an experiment is live, so face tracking survives the pause. |
+| Bump, or a front range reading under 0.30 m, while she drives | The session's safety stop is armed by the experiment's own drive commands and disarmed as soon as she stops. It stops the wheels and pauses the experiment. If it happens while she is approaching and the participant is in view or within 0.5 m of where they were, it counts as arriving instead. |
+| No face within `find_timeout_s` on the first approach | `PAUSED`: participant not found. |
+| Face lost during an approach | Wheels stop after `FACE_LOST_AFTER`. After 3 s she drives to where the participant was last time; without such a place she keeps searching until the timeout. |
+| Way home blocked (pose not changing for 3 s) or odometry silent for 1 s | Wheels stop; `PAUSED`. |
+| A robot command fails inside a tick, or any other exception | Logged to the panel log; `PAUSED` with the error as the reason. The panel keeps serving. |
+| A spoken line is not confirmed as finished within 30 s | Treated as finished; the protocol continues. |
+| A cosmetic command fails (eyes, LED, an idle movement) | Printed and ignored. |
+| Camera stream or sensors fail to come up at Start experiment | The experiment stays `READY` and shows the error; Start can be pressed again. |
+| The vision model is unreachable or unsure | No compliment is suggested; the researcher types one, or leaves it empty and none is spoken. |
+| Panel restart mid-session | Resuming the session rebuilds the experiment from `events.jsonl` in `PAUSED`. Home is unknown, so only Set home here and End experiment are offered. A task that was running is recorded as `aborted`. |
+| End experiment, End session, or the panel shutting down | Wheels and speech stop first; then the off-duty posture, best effort. |
+
+Researcher commands that do not fit the current state are refused with HTTP 409 and logged as `exp_cmd` with `accepted: false`.
