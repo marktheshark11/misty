@@ -36,5 +36,8 @@ class Voice:
             if not completed.is_set():
                 best_effort("unsubscribe speech", lambda: self.events.unsubscribe(name))
 
+    def play_clip(self, name, volume=None):
+        self.client.sdk.play_audio(fileName=name, volume=volume).raise_for_status()
+
     def stop(self):
         best_effort("stop speech", lambda: self.client.sdk.stop_speaking().raise_for_status())

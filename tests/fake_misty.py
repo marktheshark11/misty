@@ -1,5 +1,6 @@
 """Stub Misty robot for testing the control panel without hardware."""
 import array
+import ast
 import base64
 import hashlib
 import json
@@ -23,6 +24,55 @@ conns, conns_lock = set(), threading.Lock()
 TOF = ["FrontLeft", "FrontCenter", "FrontRight", "Back"]
 TOUCH = ["Chin", "HeadFront", "HeadLeft", "HeadRight", "HeadBack", "Scruff"]
 BUMP = ["FrontLeft", "FrontRight", "BackLeft", "BackRight"]
+
+# Simulated driving: the pose follows the last drive command, and the IMU, wheel encoders and face events report it.
+FULL_SPEED_M_S, FULL_TURN_DEG_S = 2.0, 200.0   # what 100 % linear and angular velocity mean here
+WHEEL_OFFSET_MM = 100                           # half the distance between the wheels
+PARTICIPANT = (3.0, 0.0)                        # where the face is, in metres from the start pose
+CAMERA_HALF_VIEW_DEG = 35
+drive = {"x": 0.0, "y": 0.0, "heading": 0.0, "left_mm": 0.0, "right_mm": 0.0,
+         "linear": 0.0, "angular": 0.0, "until": math.inf, "at": time.time(), "lock": threading.Lock()}
+
+
+def advance_pose():
+    """Move the simulated robot along its current drive command up to now. Call with drive['lock'] held."""
+    now = time.time()
+    dt = max(0.0, min(now, drive["until"]) - drive["at"])
+    forward = drive["linear"] / 100 * FULL_SPEED_M_S * dt
+    turned = drive["angular"] / 100 * FULL_TURN_DEG_S * dt
+    mid_heading = math.radians(drive["heading"] + turned / 2)
+    arc_mm = math.radians(turned) * WHEEL_OFFSET_MM
+    drive["x"] += forward * math.cos(mid_heading)
+    drive["y"] += forward * math.sin(mid_heading)
+    drive["heading"] += turned
+    drive["left_mm"] += forward * 1000 - arc_mm
+    drive["right_mm"] += forward * 1000 + arc_mm
+    drive["at"] = now
+    if now >= drive["until"]:  # a timed drive has run out
+        drive.update(linear=0.0, angular=0.0, until=math.inf)
+
+
+def set_drive(linear, angular, seconds=None):
+    with drive["lock"]:
+        advance_pose()
+        drive.update(linear=linear, angular=angular, until=time.time() + seconds if seconds else math.inf)
+
+
+def pose():
+    with drive["lock"]:
+        advance_pose()
+        return {k: drive[k] for k in ("x", "y", "heading", "left_mm", "right_mm")}
+
+
+def face_in_view():
+    """The FaceRecognition message for the participant, or nothing when they are outside the camera's view."""
+    p = pose()
+    dx, dy = PARTICIPANT[0] - p["x"], PARTICIPANT[1] - p["y"]
+    off_centre = (math.degrees(math.atan2(dy, dx)) - p["heading"] + 180) % 360 - 180
+    if abs(off_centre) > CAMERA_HALF_VIEW_DEG:
+        return []
+    return [{"personName": "unknown person", "bearing": round(off_centre * 13 / 35, 2), "elevation": 3,
+             "distance": round(math.hypot(dx, dy) * 100, 1)}]
 
 
 def read_ws_frame(rfile):
@@ -98,7 +148,12 @@ def sensor_msgs(typ):
         return [{"sensorId": k, "value": v} for k, v in
                 (("ahp", h["Pitch"]), ("ahy", h["Yaw"]), ("ahr", h["Roll"]), ("ala", a["ala"]), ("ara", a["ara"]))]
     if typ == "FaceRecognition" and state["face"]:
-        return [{"personName": "unknown person", "bearing": -5, "elevation": 3, "distance": 40}]
+        return face_in_view()
+    if typ == "IMU":
+        return [{"sensorId": "imu", "yaw": round(pose()["heading"] % 360, 2), "pitch": 0.0, "roll": 0.0}]
+    if typ == "DriveEncoders":
+        p = pose()
+        return [{"sensorId": "enc", "leftDistance": round(p["left_mm"], 1), "rightDistance": round(p["right_mm"], 1)}]
     return []  # nothing by default
 
 
@@ -125,10 +180,14 @@ def ws_session(h):
                 try:
                     m = json.loads(data)
                 except ValueError:
-                    continue
+                    try:
+                        m = ast.literal_eval(data.decode())  # the bundled SDK sends a Python dict literal, as str(dict)
+                    except (ValueError, SyntaxError):
+                        continue
                 name = m.get("EventName") or m.get("Type")
                 if m.get("Operation") == "subscribe" and m.get("Type"):
                     c.subs[name] = [m["Type"], m.get("DebounceMs") or 250, m.get("EventConditions") or [], 0]
+                    c.send(1, json.dumps({"eventName": name, "message": "Registration Status: API event registered."}).encode())
                 elif m.get("Operation") == "unsubscribe":
                     c.subs.pop(name, None)
     except OSError:
@@ -150,14 +209,15 @@ def broadcast(typ, msg):
 
 
 def speak(body):
-    if body.get("Flush"):
+    body = {k.lower(): v for k, v in body.items()}  # the panel sends "Text", the bundled SDK "text"
+    if body.get("flush"):
         for t in state["tts"]:
             t.cancel()
         state["tts"].clear()
-    text = str(body.get("Text") or body.get("text") or "")
+    text = str(body.get("text") or "")
     msg = {"isComplete": True}
-    if body.get("UtteranceId") is not None:
-        msg["utteranceId"] = body["UtteranceId"]
+    if body.get("utteranceid") is not None:
+        msg["utteranceId"] = body["utteranceid"]
     t = threading.Timer(max(0.5, 0.06 * len(text)), broadcast, ("TextToSpeechComplete", msg))
     t.daemon = True
     state["tts"].append(t)
@@ -176,7 +236,8 @@ def fake_wav(seconds):
 
 
 ROUTES = {
-    "/api/images/list": {"result": [{"name": "e_defaultcontent.jpg"}, {"name": "e_joy.jpg"}, {"name": "e_Sleeping.jpg"}]},
+    "/api/images/list": {"result": [{"name": "e_defaultcontent.jpg"}, {"name": "e_joy.jpg"}, {"name": "e_Sleeping.jpg"},
+                                    {"name": "e_ContentLeft.jpg"}, {"name": "e_ContentRight.jpg"}]},
     "/api/audio/list": {"result": [{"name": "s_Joy.wav"}, {"name": "s_Awe.wav"}]},
     "/api/battery": {"result": {"chargePercent": 0.76, "isCharging": False, "voltage": 8.1}},
 }
@@ -220,6 +281,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/debug/face":
             state["face"] = bool(data.get("seen"))
             return self.reply({"result": True})
+        if url.path == "/api/debug/pose":
+            return self.reply({"result": pose()})
         if url.path == "/api/debug/battery":
             pct = float(data.get("percent", 50))
             state["battery"] = {"chargePercent": pct / 100, "isCharging": bool(data.get("charging"))}
@@ -240,6 +303,12 @@ class Handler(BaseHTTPRequestHandler):
                     state["arms"][k] = data[f]
         elif url.path == "/api/tts/speak":
             speak(data)
+        elif url.path in ("/api/drive", "/api/drive/time"):
+            low = {k.lower(): v for k, v in data.items()}
+            set_drive(float(low.get("linearvelocity") or 0), float(low.get("angularvelocity") or 0),
+                      float(low.get("timems") or 0) / 1000 if url.path.endswith("time") else None)
+        elif url.path == "/api/drive/stop":
+            set_drive(0.0, 0.0)
         elif url.path in ("/api/debug/touch", "/api/debug/bump"):
             kind = url.path.rsplit("/", 1)[1]
             sensor = str(data.get("sensor"))

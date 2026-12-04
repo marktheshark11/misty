@@ -35,12 +35,12 @@ class EventBus:
         self._names = set()
         self._lock = threading.Lock()
 
-    def subscribe(self, event_type, name, callback, keep_alive=True):
+    def subscribe(self, event_type, name, callback, keep_alive=True, debounce=0):
         with self._lock:
             if name in self._names:
                 self.client.sdk.unregister_event(name)
             # The bundled SDK checks __code__.co_argcount and rejects bound methods.
-            result = self.client.sdk.register_event(event_type, name, keep_alive=keep_alive,
+            result = self.client.sdk.register_event(event_type, name, debounce=debounce, keep_alive=keep_alive,
                                                     callback_function=lambda event: callback(event))
             self._names.add(name)
             return result

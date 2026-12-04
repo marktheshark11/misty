@@ -6,6 +6,7 @@ from .eyes import Eyes, Expression
 from .voice import Voice
 from .camera import Camera
 from .sensors import Sensors
+from .odometry import Odometry
 
 class MistyRobot:
     def __init__(self, misty_ip, sdk=None):
@@ -18,6 +19,7 @@ class MistyRobot:
         self.voice = Voice(self.client, self.events)
         self.camera = Camera(self.client)
         self.sensors = Sensors(self.events)
+        self.odometry = Odometry(self.events)
 
     def reset_posture(self):
         best_effort("center head", self.head.center)

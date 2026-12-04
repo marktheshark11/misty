@@ -24,8 +24,8 @@ def drive_command(bearing, distance, config: ApproachConfig | None = None):
     return max(cfg.MIN_SPEED, cfg.MAX_SPEED * fraction), angular
 
 class ApproachController:
-    def __init__(self, base, head, config: ApproachConfig | None = None):
-        self.base, self.head, self.config = base, head, config or ApproachConfig()
+    def __init__(self, base, head, config: ApproachConfig | None = None, clock=time.monotonic):
+        self.base, self.head, self.config, self.clock = base, head, config or ApproachConfig(), clock
         self.last_distance_log = 0.0
         self._fresh = False
 
@@ -39,7 +39,7 @@ class ApproachController:
         return self._fresh
 
     def step(self, obs):
-        now = time.monotonic()
+        now = self.clock()
         cfg = self.config
         if obs is None or now - obs.seen_at > cfg.FACE_LOST_AFTER:
             self.base.stop()
