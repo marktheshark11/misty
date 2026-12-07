@@ -8,7 +8,7 @@
 const XP = {
   on: store.get('misty-experiment') !== '0', // the "Run the experiment protocol" switch
   condition: null,                           // 'A' or 'B'; chosen afresh for every participant, never remembered
-  idle: null,                                // 'working' or 'sleeping'
+  idle: 'sleeping',
   order: null,                               // task ids in the order they will be asked
   settings: null,                            // { config, problems } from the server
 };
@@ -18,7 +18,6 @@ const group = (label, ...kids) => h('div', { class: 'fld' }, h('span', {}, label
 
 async function loadExperimentSettings() {
   try { XP.settings = await api('/api/experiment/config'); } catch (e) { return fail(e); }
-  if (!XP.idle) XP.idle = XP.settings.config.idle.default_variant;
   renderPre();
   renderExperimentEditor();
 }
@@ -32,16 +31,13 @@ function buildExperimentSetup() {
     on: h('input', { type: 'checkbox', checked: XP.on }),
     condA: condition('A', 'A · Non-personalised'),
     condB: condition('B', 'B · Personalised'),
-    idle: h('select', { 'aria-label': 'Idle animation' }, h('option', { value: 'working' }, 'Working'), h('option', { value: 'sleeping' }, 'Sleeping')),
     presets: h('div', { class: 'row xp-wrap' }),
     order: h('ol', { class: 'xp-order' }),
     summary: h('p', { class: 'xp-summary', 'aria-live': 'polite' }),
   };
   XS.on.addEventListener('change', () => { XP.on = XS.on.checked; store.set('misty-experiment', XP.on ? '1' : '0'); renderPre(); });
-  XS.idle.addEventListener('change', () => { XP.idle = XS.idle.value; renderPre(); });
   XS.fields = h('div', { class: 'xp-fields' },
     group('Condition', h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Condition' }, XS.condA, XS.condB)),
-    group('Idle animation', XS.idle),
     group('Task order', XS.presets, XS.order),
     XS.summary);
   return h('div', { class: 'togg' }, h('label', { class: 'check' }, XS.on, 'Run the experiment protocol'), XS.fields);
@@ -52,7 +48,6 @@ function renderExperimentSetup() {
   XS.fields.hidden = !XP.on;
   setAttr(XS.condA, 'aria-checked', XP.condition === 'A');
   setAttr(XS.condB, 'aria-checked', XP.condition === 'B');
-  if (XP.idle) XS.idle.value = XP.idle;
 
   const presets = XP.settings ? XP.settings.config.orders : [];
   XS.presets.replaceChildren(...presets.map((order, i) => h('button', {
@@ -227,7 +222,7 @@ const XE_NUMBERS = [
   ['nav', 'drive_speed', 'Drive speed home (%)'], ['nav', 'turn_speed', 'Turn speed (%)'], ['nav', 'lead_speed_scale', 'Speed when leading (× drive speed)'],
   ['idle', 'sound_volume', 'Idle sound volume'],
 ];
-const XE_LISTS = [['working_eyes', 'Working: eye images'], ['working_sounds', 'Working: sounds']];
+const XE_LISTS = [['sleeping_sounds', 'Sleeping: snore sounds']];
 
 function renderExperimentEditor() {
   const root = $('#xp-set');
@@ -245,10 +240,8 @@ function renderExperimentEditor() {
     h('div', { class: 'row xp-wrap' }, h('button', { type: 'button', class: 'sm', onclick: timings(180, 30) }, 'Standard: 180 s and 30 s'), h('button', { type: 'button', class: 'sm', onclick: timings(20, 10) }, 'Rehearsal: 20 s and 10 s')),
     h('div', { class: 'xp-grid narrow' }, ...XE_NUMBERS.map(([section, key, label]) => number(c[section], key, label)),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: c.nav.reverse !== false, onchange: e => { c.nav.reverse = e.target.checked; touch(); } }), 'Reverse straight home (no 180° turns)')),
-    h('h3', {}, 'Idle animation'),
+    h('h3', {}, 'Sleep behavior'),
     h('div', { class: 'xp-grid' },
-      h('label', { class: 'fld' }, 'Default', h('select', { onchange: e => { c.idle.default_variant = e.target.value; touch(); } },
-        ...['working', 'sleeping'].map(v => h('option', { value: v, selected: c.idle.default_variant === v }, v)))),
       ...XE_LISTS.map(([key, label]) => list(c.idle, key, label)), text(c.idle, 'sleeping_eyes', 'Sleeping: eye image'), text(c, 'off_duty_eyes', 'Eyes after End experiment'),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: c.greeting_wave, onchange: e => { c.greeting_wave = e.target.checked; touch(); } }), 'Wave when greeting')),
     h('p', { class: 'hint' }, 'Tasks and the four preset orders are edited in var/ui_config.json under "experiment".'),

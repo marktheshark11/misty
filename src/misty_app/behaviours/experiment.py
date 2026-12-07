@@ -464,6 +464,9 @@ class ExperimentBehaviour:
 
     def _enter(self, state, begin=None, reason=""):
         """Move to `state`. `begin` starts what the state does, and is run again when a pause is resumed."""
+        if state in APPROACH_STATES:
+            best_effort("open eyes before searching", lambda: self.robot.eyes.set_blinking(True))
+            best_effort("show awake eyes before searching", lambda: self.robot.eyes.set_expression(Expression.IDLE))
         self._relabel(state, reason)
         self._begin = begin or (lambda: None)
         self._begin()

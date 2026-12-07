@@ -7,7 +7,7 @@ import copy
 import re
 from dataclasses import dataclass
 
-from .idle import IdleConfig, VARIANTS as IDLE_VARIANTS
+from .idle import IdleConfig
 from .navigator import NavConfig
 
 COMPLETIONS = ("bump", "head_touch", "manual")
@@ -18,9 +18,7 @@ DEFAULTS = {
     "greeting_wave": True,
     "off_duty_eyes": "e_Sleeping.jpg",
     "idle": {
-        "default_variant": "working",
-        "working_eyes": ["e_ContentLeft.jpg", "e_ContentRight.jpg", "e_DefaultContent.jpg"],
-        "working_sounds": ["s_Awe.wav"],
+        "sleeping_sounds": ["s_SleepySnore.wav"],
         "sleeping_eyes": "e_Sleeping.jpg",
         "sound_volume": 20,
     },
@@ -86,6 +84,10 @@ class ExperimentConfig:
 def load_experiment_config(overrides=None) -> tuple[ExperimentConfig, list[str]]:
     """Merge `overrides` over the defaults. Returns the config and a list of problems, empty when it is valid."""
     raw = _merged(DEFAULTS, overrides if isinstance(overrides, dict) else {})
+    # Older saved settings exposed a Working mode; idle behavior is now always sleep.
+    raw["idle"].pop("default_variant", None)
+    raw["idle"].pop("working_eyes", None)
+    raw["idle"].pop("working_sounds", None)
     problems = _problems(raw)
     if problems:  # run on the defaults so the caller always gets a usable object
         return load_experiment_config()[0], problems
@@ -94,8 +96,9 @@ def load_experiment_config(overrides=None) -> tuple[ExperimentConfig, list[str]]
         **raw["timings"],
         greeting_wave=bool(raw["greeting_wave"]),
         off_duty_eyes=raw["off_duty_eyes"],
-        default_idle_variant=idle.pop("default_variant"),
-        idle=IdleConfig(tuple(idle["working_eyes"]), tuple(idle["working_sounds"]), idle["sleeping_eyes"], idle["sound_volume"]),
+        default_idle_variant="sleeping",
+        idle=IdleConfig(sleeping_sounds=tuple(idle["sleeping_sounds"]), sleeping_eyes=idle["sleeping_eyes"],
+                        sound_volume=idle["sound_volume"]),
         nav=NavConfig(**raw["nav"]),
         lines=dict(raw["lines"]),
         tasks={task_id: Task(task_id, **task) for task_id, task in raw["tasks"].items()},
@@ -143,9 +146,7 @@ def _problems(raw) -> list[str]:
             problems.append(f"{section}.{key} is not a known setting")
 
     idle = raw["idle"]
-    if idle.get("default_variant") not in IDLE_VARIANTS:
-        problems.append(f"idle.default_variant must be one of {', '.join(IDLE_VARIANTS)}")
-    for key in ("working_eyes", "working_sounds"):
+    for key in ("sleeping_sounds",):
         if not isinstance(idle.get(key), list) or not all(map(is_text, idle[key])):
             problems.append(f"idle.{key} must be a list of file names")
     if not is_text(idle.get("sleeping_eyes")) or not is_number(idle.get("sound_volume")):

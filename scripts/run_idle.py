@@ -1,6 +1,5 @@
-"""Play one of the experiment's idle animations, to judge and tune it without the panel.
+"""Play the experiment's sleep idle animation, to judge and tune it without the panel.
 
-    python scripts/run_idle.py working
     python scripts/run_idle.py sleeping --seed 7
 """
 import argparse

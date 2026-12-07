@@ -265,8 +265,8 @@ class ExperimentRunner:
 
     def _exp_missing_assets(self, config):
         """Eye images and sound clips named in the settings that are not on the robot."""
-        wanted = {"images": [*config.idle.working_eyes, config.idle.sleeping_eyes, config.off_duty_eyes],
-                  "audio": list(config.idle.working_sounds)}
+        wanted = {"images": [config.idle.sleeping_eyes, config.off_duty_eyes],
+                  "audio": list(config.idle.sleeping_sounds)}
         missing = []
         for kind, names in wanted.items():
             ok, _, response = self._robot("GET", f"{kind}/list", timeout=2)
