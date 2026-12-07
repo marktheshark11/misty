@@ -510,7 +510,7 @@ def main():
                                 "thanks": "Thanks, {name}!"}}
         assert requests.put(base + "/api/config", json={**cfg, "experiment": experiment}).status_code == 200
         order = ["foot_button", "head_pat", "letter", "queen_of_hearts"]
-        start = dict(participant="P09", personal=True, condition="B", protocol="experiment", idle_variant="working")
+        start = dict(participant="P09", personal=True, condition="B", protocol="experiment", idle_variant="sleeping")
         assert post("/api/study/session/start", **start, task_order=order[:3]).status_code == 400  # not all four tasks
         requests.post(fake + "/api/debug/face", json={"seen": True})
         sid = ok("/api/study/session/start", **start, task_order=order)["id"]
