@@ -44,7 +44,7 @@ RETURNING
 
 IDLE (idle animation)
   ├─ after the greeting: waits for Start task timer
-  ├─ interval (3 min) elapsed, or Trigger next task now → APPROACHING
+  ├─ interval (3 min) elapsed, or Next interaction now → APPROACHING
   └─ after the last task: stays here until End experiment
 
 TASK_ASK

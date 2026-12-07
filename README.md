@@ -81,8 +81,8 @@ Setup mode:
 
 Session mode:
 
-- Press Run checks under Pre-flight checks. They cover the robot, battery (at or above the battery minimum), volume (set with the slider after the panel starts), the event stream, sensor readings, disk space (at least 2 GB free), a short Misty recording test, and the laptop camera and microphone if laptop recording is on.
-- Start anyway asks for a reason, which is written to the session log.
+- Optionally, press Run checks under Pre-flight checks. They cover the robot, battery (at or above the battery minimum), volume (set with the slider after the panel starts), the event stream, sensor readings, disk space (at least 2 GB free), a short Misty recording test, and the laptop camera and microphone if laptop recording is on.
+- The checks are not required to start. Results of checks you run are written to the session log.
 - Enter the participant ID and condition, pick a timeline, and press Start session. The timeline starts when Puzzle start is pressed.
 
 During the session:

@@ -55,7 +55,8 @@ def advance_pose():
 def set_drive(linear, angular, seconds=None):
     with drive["lock"]:
         advance_pose()
-        drive.update(linear=linear, angular=angular, until=time.time() + seconds if seconds else math.inf)
+        # like the real robot: encoder distances restart at every drive command
+        drive.update(linear=linear, angular=angular, until=time.time() + seconds if seconds else math.inf, left_mm=0.0, right_mm=0.0)
 
 
 def pose():
@@ -153,7 +154,10 @@ def sensor_msgs(typ):
         return [{"sensorId": "imu", "yaw": round(pose()["heading"] % 360, 2), "pitch": 0.0, "roll": 0.0}]
     if typ == "DriveEncoders":
         p = pose()
-        return [{"sensorId": "enc", "leftDistance": round(p["left_mm"], 1), "rightDistance": round(p["right_mm"], 1)}]
+        forward = drive["linear"] / 100 * FULL_SPEED_M_S * 1000
+        arc = math.radians(drive["angular"] / 100 * FULL_TURN_DEG_S) * WHEEL_OFFSET_MM
+        return [{"sensorId": "enc", "leftDistance": round(p["left_mm"], 1), "rightDistance": round(p["right_mm"], 1),
+                 "leftVelocity": round(forward - arc, 1), "rightVelocity": round(forward + arc, 1)}]
     return []  # nothing by default
 
 

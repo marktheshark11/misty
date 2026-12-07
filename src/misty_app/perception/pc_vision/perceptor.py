@@ -10,7 +10,7 @@ from .cropper import save_tracked_photo
 from .preview import PreviewWindow
 
 ANGLE_SCALE = 13.0 / 35.0
-FACE_WIDTH_M = 0.15
+FACE_WIDTH_M = 0.15  # checked Dec 2026: read 2.05 m for a person at about 2 m
 
 class PcFacePerceptor:
     def __init__(self, source, stream_cfg: StreamConfig | None = None, approach_cfg: ApproachConfig | None = None, preview=False, tracker=None):
