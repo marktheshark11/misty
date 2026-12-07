@@ -99,7 +99,11 @@ const experimentCommand = (command, extra = {}) => sact(() => api('/api/experime
 function buildExperimentCard() {
   XL = { buttons: {}, nameFocused: false, complimentTouched: false, editName: false, stepSig: '' };
   const button = (command, label, key) => {
-    const b = h('button', { type: 'button', onclick: () => command === 'trigger_now' ? triggerNow() : experimentCommand(command) }, label, key ? h('kbd', { class: 'k' }, key.toUpperCase()) : null);
+    const b = h('button', { type: 'button', onclick: async () => {
+      if (command === 'trigger_now') return triggerNow();
+      if (command === 'start' && XL.draft && (await saveName()) === null) return; // typed but not saved: save it first
+      experimentCommand(command);
+    } }, label, key ? h('kbd', { class: 'k' }, key.toUpperCase()) : null);
     XL.buttons[command] = b;
     return b;
   };
@@ -120,12 +124,14 @@ function buildExperimentCard() {
   XL.confirm = h('button', { type: 'submit', class: 'primary' }, 'Confirm');
   XL.preview = h('p', { class: 'hint' });
   XL.nameForm = h('form', { class: 'xp-name', hidden: true }, h('div', { class: 'row' }, XL.name, XL.compliment, XL.confirm), XL.preview);
-  XL.nameForm.addEventListener('submit', e => {
-    e.preventDefault(); XL.editName = false;
-    experimentCommand('confirm_name', { name: XL.name.value.trim(), compliment: XL.compliment.value.trim() });
-  });
-  XL.name.addEventListener('input', renderExperimentCard);
-  XL.compliment.addEventListener('input', () => { XL.complimentTouched = true; renderExperimentCard(); });
+  const saveName = () => {
+    XL.editName = false; XL.draft = false;
+    return experimentCommand('confirm_name', { name: XL.name.value.trim(), ...(XL.compliment.hidden ? {} : { compliment: XL.compliment.value.trim() }) });
+  };
+  XL.nameForm.addEventListener('submit', e => { e.preventDefault(); saveName(); });
+  const typed = () => { XL.draft = true; renderExperimentCard(); }; // unsaved typing is never overwritten by the server's copy
+  XL.name.addEventListener('input', typed);
+  XL.compliment.addEventListener('input', () => { XL.complimentTouched = true; typed(); });
   XL.editBtn = h('button', { type: 'button', class: 'sm ghost', onclick: () => { XL.editName = !XL.editName; renderExperimentCard(); if (XL.editName) XL.name.focus(); } }, 'Edit name');
 
   XL.sayBtn = h('button', { type: 'button', class: 'sm ghost', onclick: () => experimentCommand('say_again') }, 'Say again');
@@ -229,14 +235,18 @@ function renderExperimentCard() {
   const asking = x.state === 'AWAITING_NAME';
   XL.nameForm.hidden = !(asking || (allowed.has('confirm_name') && (XL.editName || x.state === 'READY')));
   XL.nameForm.dataset.asking = asking ? 1 : 0;
-  XL.compliment.hidden = !asking;
-  setText(XL.confirm, asking ? 'Confirm' : 'Save name');
-  if (document.activeElement !== XL.name && !asking) XL.name.value = x.participant_name;
-  if (asking && !XL.complimentTouched && x.compliment_suggestion) XL.compliment.value = x.compliment_suggestion;
+  if (XL.nameForm.hidden) XL.draft = false;
+  const before = x.state === 'READY';
+  XL.compliment.hidden = !(asking || before);
+  setText(XL.confirm, asking ? 'Confirm' : before ? 'Save' : 'Save name');
+  if (!asking) XL.complimentTouched = false;
+  if (!XL.draft && document.activeElement !== XL.name && !asking) XL.name.value = x.participant_name;
+  if (before && !XL.draft) XL.compliment.value = x.compliment || '';
+  if (asking && !XL.complimentTouched) XL.compliment.value = x.compliment || x.compliment_suggestion || ''; // what you typed before the start wins over what the camera saw
   if (asking && !XL.nameFocused) { XL.nameFocused = true; XL.name.value = x.participant_name; XL.name.focus(); }
   const lines = XP.settings ? XP.settings.config.lines : null, name = XL.name.value.trim(), detail = XL.compliment.value.trim();
-  XL.preview.hidden = !(asking && lines);
-  if (asking && lines) {
+  XL.preview.hidden = !((asking || before) && lines);
+  if ((asking || before) && lines) {
     const compliment = detail ? ' ' + lines.compliment.replace('{detail}', detail) : ' (no compliment: the field is empty)';
     setText(XL.preview, `Misty will say: "${formatSay(lines.greeting_b_ack, name, true)}${compliment}"`);
   }

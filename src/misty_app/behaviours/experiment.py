@@ -251,6 +251,7 @@ class ExperimentBehaviour:
             "condition": "B" if self.personal else "A",
             "personal": self.personal,
             "participant_name": self.name,
+            "compliment": self.compliment,
             "compliment_suggestion": self.compliment_suggestion,
             "idle_variant": self.idle_variant,
             "tasks": [{"id": task_id, "label": self.config.tasks[task_id].label, "outcome": outcome}
@@ -283,12 +284,13 @@ class ExperimentBehaviour:
         self._log_task("triggered")
         self._enter(State.FINDING, self.approach.start, "start")
 
-    def _cmd_confirm_name(self, name="", compliment=""):
+    def _cmd_confirm_name(self, name="", compliment=None):
         self.name = str(name).strip()[:60]
         self.on_name(self.name)
-        if self.state is not State.AWAITING_NAME:  # a later correction of the name
-            return self.log("exp_name", name=self.name)
-        self.compliment = str(compliment).strip()[:60]
+        if compliment is not None:
+            self.compliment = str(compliment).strip()[:60]
+        if self.state is not State.AWAITING_NAME:  # set before the start, or a later correction of the name
+            return self.log("exp_name", name=self.name, compliment=self.compliment)
         self.log("exp_name", name=self.name, compliment=self.compliment, suggested=self.compliment_suggestion)
         lines = ["greeting_b_ack"] + (["compliment"] if self.compliment else [])
         self._speak(State.GREETING, lines, then=self._go_home)

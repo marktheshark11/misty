@@ -226,10 +226,15 @@ class TestExperiment(unittest.TestCase):
 
     def test_name_can_be_set_before_the_start(self):
         s = self.session(personal=True)
-        s.b.command("confirm_name", name="Alex")
-        self.assertEqual(s.b.name, "Alex")
+        s.b.command("confirm_name", name="Alex", compliment="green jacket")
+        self.assertEqual((s.b.name, s.b.snapshot()["compliment"]), ("Alex", "green jacket"))
         self.assertIs(s.b.state, State.READY)
         self.assertNotIn("confirm_name", self.session().b.allowed())  # condition A never says a name
+        s.b.command("start")
+        s.arrive(State.AWAITING_NAME)
+        s.b.command("confirm_name", name="Alex")             # confirming without a description keeps the one set before
+        s.run_until(State.RETURNING)
+        self.assertEqual(s.voice.said[2], "I like your green jacket.")
 
     def test_say_again_repeats_a_line_only_when_she_is_not_speaking(self):
         s = self.session()
