@@ -99,13 +99,16 @@ const experimentCommand = (command, extra = {}) => sact(() => api('/api/experime
 function buildExperimentCard() {
   XL = { buttons: {}, nameFocused: false, complimentTouched: false, editName: false, stepSig: '' };
   const button = (command, label, key) => {
-    const b = h('button', { type: 'button', onclick: () => experimentCommand(command) }, label, key ? h('kbd', { class: 'k' }, key.toUpperCase()) : null);
+    const b = h('button', { type: 'button', onclick: () => command === 'trigger_now' ? triggerNow() : experimentCommand(command) }, label, key ? h('kbd', { class: 'k' }, key.toUpperCase()) : null);
     XL.buttons[command] = b;
     return b;
   };
   for (const [command, label, key] of XP_COMMANDS) button(command, label, key);
-  XL.buttons.trigger_now.onclick = async () => {
-    if (await ask({ title: 'Start the next interaction now?', body: 'This skips the rest of the interval. It is written to the log as a manual trigger.', ok: 'Start now' })) experimentCommand('trigger_now');
+  const triggerNow = async () => {
+    if (XL.triggered) return;
+    XL.triggered = true; renderExperimentCard(); // one click only: stays off until she leaves IDLE
+    const sure = await ask({ title: 'Start the next interaction now?', body: 'This skips the rest of the interval. It is written to the log as a manual trigger.', ok: 'Start now' });
+    if (!sure || (await experimentCommand('trigger_now')) === null) { XL.triggered = false; renderExperimentCard(); }
   };
   XL.title = h('div', { class: 'ttl', 'aria-live': 'polite' });
   XL.sub = h('div', { class: 'sub' });
@@ -199,7 +202,8 @@ function renderExperimentCard() {
     XL.next.replaceChildren(...(primary ? [XL.buttons[primary]] : []));
     XL.more.replaceChildren(...others.map(c => XL.buttons[c]));
   }
-  for (const [command, b] of Object.entries(XL.buttons)) b.disabled = !allowed.has(command);
+  if (x.state !== 'IDLE') XL.triggered = false;
+  for (const [command, b] of Object.entries(XL.buttons)) b.disabled = !allowed.has(command) || (command === 'trigger_now' && XL.triggered);
   const canEdit = allowed.has('confirm_name') && x.state !== 'AWAITING_NAME' && x.state !== 'READY';
   if (!canEdit) XL.editName = false;
   const canRepeat = allowed.has('say_again');
