@@ -208,7 +208,7 @@ hooks.key = e => {
   if (SS.view !== 'live' || !SS.st || !SS.st.session || document.querySelector('dialog[open]') || typing(e.target)) return false;
   let act = null;
   const dg = /^(?:Digit|Numpad)([1-9])$/.exec(e.code), k = e.key.toLowerCase();
-  if (dg) act = () => doMark(dg[1]);
+  if (dg) act = SS.st.experiment ? () => {} : () => doMark(dg[1]); // response codes are hidden in experiment sessions
   else if (experimentKeyAction(k)) act = experimentKeyAction(k);
   else if (reentryVisible() && 'crkq'.includes(k) && k.length === 1) {
     const btn = L.re[k]; if (btn && !btn.disabled) act = () => btn.click();
@@ -277,14 +277,14 @@ function buildLive() {
   L.respFor = h('p', { class: 'resp-for' });
   L.respBox = h('div', { class: 'resp', role: 'group', 'aria-label': 'Response codes' });
   L.markInfo = h('div', { class: 'markinfo', 'aria-live': 'polite' });
-  const respCard = h('section', { class: 'card' }, h('div', { class: 'hd' }, h('h2', {}, 'Response')), L.respFor, L.respBox, L.markInfo);
+  const respCard = L.respCard = h('section', { class: 'card' }, h('div', { class: 'hd' }, h('h2', {}, 'Response')), L.respFor, L.respBox, L.markInfo);
 
   L.msBox = h('div', { class: 'ms-row' });
   L.note = h('input', { type: 'text', placeholder: 'Note, Enter to log with a timestamp', maxlength: 300, autocomplete: 'off', 'aria-label': 'Note', id: 'note-in' });
   L.notes = h('ul', { class: 'notes' });
   const sendNote = () => { const t = L.note.value.trim(); if (!t) return; L.note.value = ''; sact(() => api('/api/study/note', 'POST', { text: t }), 'Note logged'); };
   L.note.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendNote(); } });
-  const msCard = h('section', { class: 'card' }, h('h2', {}, 'Milestones'), L.msBox,
+  const msCard = L.msCard = h('section', { class: 'card' }, h('h2', {}, 'Milestones'), L.msBox,
     h('div', { class: 'note-row' }, L.note, h('button', { type: 'button', class: 'sm', onclick: sendNote }, 'Log note')), L.notes);
 
   L.tlCtrl = h('div', { class: 'tl-ctrl' });
@@ -344,7 +344,7 @@ const macroById = id => macros().find(m => m.id === id);
 
 function renderLive() {
   const st = SS.st, tl = st.timeline, run = st.cue.running, paused = pausedNow(), ses = st.session, xp = !!st.experiment;
-  L.banner.hidden = L.tlCol.hidden = xp; setAttr(L.grid, 'data-xp', xp ? 1 : 0);
+  L.banner.hidden = L.tlCol.hidden = L.respCard.hidden = L.msCard.hidden = xp; setAttr(L.grid, 'data-xp', xp ? 1 : 0);
   renderExperimentCard();
   // banner
   let state, ttl, sub = '', ticks = null, tag = false;
@@ -1093,8 +1093,7 @@ function buildPre() {
   f.devs.hidden = !PF.recL;
   f.list = h('ul', { class: 'check-list' }); f.summary = h('p', { class: 'resp-for', 'aria-live': 'polite' });
   f.run = h('button', { type: 'button', onclick: runChecks }, ic('check'), 'Run checks');
-  f.start = h('button', { type: 'button', class: 'primary big', onclick: () => startSession(false) }, ic('play'), 'Start session');
-  f.anyway = h('button', { type: 'button', class: 'big', onclick: () => startSession(true) }, 'Start anyway…');
+  f.start = h('button', { type: 'button', class: 'primary big', onclick: startSession }, ic('play'), 'Start session');
   f.resume = h('div', { class: 'banner-resume span', hidden: true });
   f.recent = h('ul', { class: 'recent' });
   PRE = f;
@@ -1115,7 +1114,7 @@ function buildPre() {
     f.nameFld, f.modeFld, f.condFld, h('datalist', { id: 'dl-cond' }), f.tlFld, fld('Notes', f.notes),
     h('div', { class: 'togg' }, f.recMLbl, f.recOLbl, f.recNote, h('label', { class: 'check' }, f.recL, 'Record laptop (camera and microphone)'), f.devs));
   const chk = h('section', { class: 'card' }, h('div', { class: 'hd' }, h('h2', {}, 'Pre-flight checks'), f.run), f.list, f.summary,
-    h('div', { class: 'pre-actions' }, f.start, f.anyway));
+    h('div', { class: 'pre-actions' }, f.start));
   $('#s-pre').append(h('div', { class: 'pre' }, f.resume, form, chk, h('section', { class: 'card span' }, h('h2', {}, 'Recent sessions'), f.recent)));
   loadTimelines(); loadRecent();
   if (PF.recL && navigator.mediaDevices) lap.devices().catch(() => {});
@@ -1186,11 +1185,11 @@ function renderPre() {
   setText(f.modeHint, PF.personal && !pname ? `Ask for help: "${ex}" (enter a Name above to include it)` : `Ask for help: "${ex}"`);
   const required = ITEMS.map(([k]) => iv[k]).filter(x => x.s !== 'off'), ran = PF.ran;
   const allOk = ran && required.every(x => x.s === 'ok'), bad = required.filter(x => x.s === 'fail').length;
-  setText(f.summary, PF.running ? 'Running checks. The Misty recording test takes a few seconds.' : !ran ? 'Run the checks before starting.' : allOk ? `All checks passed ${mmss((performance.now() - PF.at) / 1000)} ago.` : `${bad} check${bad === 1 ? '' : 's'} failed. Fix them and run again, or start anyway with a reason.`);
+  setText(f.summary, PF.running ? 'Running checks. The Misty recording test takes a few seconds.' : !ran ? 'Optional: run the checks before starting.' : allOk ? `All checks passed ${mmss((performance.now() - PF.at) / 1000)} ago.` : `${bad} check${bad === 1 ? '' : 's'} failed. You can still start.`);
   const okId = pidOk(), xpProblem = experimentProblem();
   f.pidErr.hidden = okId || !f.pid.value.trim(); f.pid.setAttribute('aria-invalid', !f.pidErr.hidden);
-  f.run.disabled = PF.running; f.start.disabled = !(okId && allOk) || PF.running || !!xpProblem; f.anyway.disabled = !okId || PF.running || allOk || !!xpProblem;
-  f.start.title = !okId ? 'Enter a participant ID' : xpProblem || (!allOk ? 'All checks must pass' : '');
+  f.run.disabled = PF.running; f.start.disabled = !okId || PF.running || !!xpProblem;
+  f.start.title = !okId ? 'Enter a participant ID' : xpProblem || '';
   f.run.setAttribute('aria-busy', PF.running);
 }
 function volumeControl() {
@@ -1215,21 +1214,16 @@ async function runChecks() {
   } catch (e) { fail(e); }
   PF.running = false; renderPre();
 }
-async function startSession(anyway) {
+async function startSession() {
   const f = PRE;
   if (!pidOk()) return;
-  let reason = '';
-  if (anyway) {
-    reason = await ask({ title: 'Start without passing checks?', body: 'The reason is written to the session log.', input: true, label: 'Reason', required: true, ok: 'Start anyway' });
-    if (!reason) return;
-  }
-  f.start.disabled = f.anyway.disabled = true;
+  f.start.disabled = true;
   let stream = null;
   try {
     if (PF.recL) stream = await lap.acquire();
     const body = { participant: f.pid.value.trim(), participant_name: f.name.value.trim(), personal: !!PF.personal,
       condition: f.cond.value.trim(), timeline: f.tl.value || null, notes: f.notes.value.trim(), record_misty: PF.recM, record_onboard: PF.recM && PF.recO,
-      preflight: { items: PF.items || {}, override_reason: reason || null }, ...experimentSessionFields(f.name.value.trim()) };
+      preflight: { items: PF.items || {}, override_reason: null }, ...experimentSessionFields(f.name.value.trim()) };
     await api('/api/study/session/start', 'POST', body);
     if (stream) lap.begin(stream, 0);
     PF.items = null; PF.ran = false; clearExperimentChoices(); kick(); loadRecent();

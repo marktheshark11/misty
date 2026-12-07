@@ -115,7 +115,7 @@ it contains **`tasks.csv`**, one row for the greeting and one per task:
 | --- | --- |
 | `participant`, `condition`, `idle_variant`, `order` | from the session |
 | `position`, `task` | 0 is the greeting; 1 to 4 are the tasks in the order asked |
-| `triggered_by` | `interval`, or `manual` if you used Trigger next task now |
+| `triggered_by` | `interval`, or `manual` if you used Next interaction now |
 | `triggered_t`, `arrived_t`, `ask_end_t`, `started_t`, `outcome_t`, `home_t` | seconds on the session clock; empty if it did not happen |
 | `arrival_mode` | `face`, `memory` (she drove to where the participant was last time), `obstacle` or `manual` |
 | `outcome` | `success`, `rejected`, `timeout` or `aborted` |

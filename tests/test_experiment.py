@@ -164,7 +164,7 @@ class TestExperiment(unittest.TestCase):
         s.come_home()
         self.assertEqual(s.b.outcomes, ["success", "timeout", "rejected", "success"])
         self.assertIsNone(s.b.snapshot()["timer"])          # nothing follows the last task
-        self.assertEqual(s.b.allowed(), ["end"])
+        self.assertEqual(s.b.allowed(), ["end", "say_again"])  # only repeating a line is left
 
     def test_task_started_removes_the_deadline(self):
         s = self.session(order=["letter", "foot_button", "head_pat", "queen_of_hearts"])
@@ -223,6 +223,34 @@ class TestExperiment(unittest.TestCase):
         s.b.command("task_success")
         s.run_until(State.RETURNING)
         self.assertTrue(all("Alex" in line for line in s.voice.said[3:]), s.voice.said)
+
+    def test_name_can_be_set_before_the_start(self):
+        s = self.session(personal=True)
+        s.b.command("confirm_name", name="Alex")
+        self.assertEqual(s.b.name, "Alex")
+        self.assertIs(s.b.state, State.READY)
+        self.assertNotIn("confirm_name", self.session().b.allowed())  # condition A never says a name
+
+    def test_say_again_repeats_a_line_only_when_she_is_not_speaking(self):
+        s = self.session()
+        self.assertNotIn("say_again", s.b.allowed())        # nothing said yet
+        s.greet()
+        s.b.command("start_task_timer")
+        s.ask_next_task()
+        said = s.b.snapshot()["said"]
+        self.assertEqual(said, [CONFIG.lines["greeting_a"], s.voice.said[-1]])
+        s.b.command("say_again")                            # the last line
+        s.b.command("say_again", index=0)
+        for _ in range(1000):
+            if len(s.voice.said) >= 4:
+                break
+            time.sleep(0.001)
+        self.assertEqual(s.voice.said[2:], [said[1], said[0]] if s.voice.said[2] == said[1] else [said[0], said[1]])
+        self.assertTrue(any(e.get("repeat") for e in s.events if e["type"] == "exp_say"))
+        with self.assertRaises(CommandRejected):
+            s.b.command("say_again", index=5)
+        s.b.command("task_success")                         # she says thank you: no repeat over it
+        self.assertNotIn("say_again", s.b.allowed())
 
     def test_pause_freezes_the_timer_and_resume_carries_on(self):
         s = self.session()

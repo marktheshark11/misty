@@ -29,7 +29,7 @@ from .common import pick
 from .errors import HttpError
 
 TICK_S = 0.1
-COMMANDS_WITH_ARGUMENTS = {"confirm_name": ("name", "compliment")}
+COMMANDS_WITH_ARGUMENTS = {"confirm_name": ("name", "compliment"), "say_again": ("index",)}
 
 
 class LiveExperiment:
@@ -283,7 +283,7 @@ class ExperimentRunner:
     def _exp_odometry_check(self):
         """Do the IMU and the wheel encoders report in the form `robot/odometry.py` reads?"""
         import websocket
-        wanted = {"IMU": "yaw", "DriveEncoders": "leftDistance"}
+        wanted = {"IMU": "yaw", "DriveEncoders": "leftVelocity"}
         seen = set()
         try:
             socket = websocket.create_connection(f"ws://{self.ip}/pubsub", timeout=2)

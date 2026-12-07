@@ -126,11 +126,13 @@ class ExperimentBehaviour:
         self.at_home = True
         self.leading = False              # driving home with the participant following
         self.last_line = ""
+        self.said = []                    # [{"key", "text"}]: each different line she has said, oldest first
         self.pause_reason = None
 
         self._trip = None                 # "greeting" or "task" while she is away from her spot
         self._begin = lambda: None        # (re)starts what the current state does; run again on resume
         self._speech = Performance()
+        self._repeat = Performance()      # a line said again on request, outside the protocol's own speech
         self._after_speech = None         # what happens when she has finished speaking
         self._early_outcome = None        # an outcome that arrived while she was still asking
         self._paused_from = None          # (state, begin) to go back to on resume
@@ -162,12 +164,14 @@ class ExperimentBehaviour:
     def allowed(self) -> list[str]:
         state = self.state
         if state is State.READY:
-            return ["start", "end"]
+            return ["start", "end"] + (["confirm_name"] if self.personal else [])
         if state is State.ENDED:
             return []
         commands = ["end"]
         if self.personal:
             commands.append("confirm_name")
+        if self.said and self._after_speech is None:  # never over her own protocol speech
+            commands.append("say_again")
         if state is State.PAUSED:
             paused_state = self._paused_from[0] if self._paused_from else None
             if paused_state:
@@ -258,6 +262,7 @@ class ExperimentBehaviour:
             "leading": self.leading,
             "at_home": self.at_home,
             "last_line": self.last_line,
+            "said": [line["text"] for line in self.said],
             "allowed": self.allowed(),
         }
 
@@ -323,6 +328,19 @@ class ExperimentBehaviour:
         self.navigator.set_home()
         self.interval.resume()
         self._arrive_home()
+
+    def _cmd_say_again(self, index=None):
+        """Repeat a line she has said, the last one by default, when the participant did not hear it."""
+        if index is None:
+            index = len(self.said) - 1
+        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(self.said):
+            raise CommandRejected(f"there is no line {index!r} to say again")
+        line = self.said[index]
+
+        def perform(cancel):
+            self.log("exp_say", line=line["key"], text=line["text"], repeat=True)
+            best_effort("say again", lambda: self.robot.voice.speak_and_wait(line["text"], cancel))
+        self._repeat.start(perform)
 
     def _cmd_end(self):
         self.end()
@@ -486,6 +504,7 @@ class ExperimentBehaviour:
                 if cancel.is_set() or not text:
                     continue
                 self.last_line = text
+                self.said = [line for line in self.said if line["text"] != text] + [{"key": key, "text": text}]
                 self.log("exp_say", line=key, text=text)
                 best_effort(f"say {key}", lambda: self.robot.voice.speak_and_wait(text, cancel))
         self._after_speech = then
@@ -508,6 +527,7 @@ class ExperimentBehaviour:
         """Stop moving and talking, without changing where the protocol is."""
         self._after_speech = None
         self._speech.cancel()
+        self._repeat.cancel()
         self.leading = False
         self.idle.stop(graceful=False)
         best_effort("stop the approach", self.approach.cancel)

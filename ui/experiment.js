@@ -13,6 +13,10 @@ const XP = {
   settings: null,                            // { config, problems } from the server
 };
 const XP_KEYS = { t: 'start_task_timer', g: 'task_started', y: 'task_success', x: 'task_reject' };
+// [command, label, hotkey]: every researcher command the live card can show.
+const XP_COMMANDS = [['start', 'Start experiment'], ['start_task_timer', 'Start task timer', 't'], ['task_started', 'Task started', 'g'],
+  ['task_success', 'Task successful', 'y'], ['task_reject', 'Reject', 'x'], ['resume', 'Resume'], ['mark_arrived', 'Mark arrived'],
+  ['set_home_here', 'Set home here'], ['trigger_now', 'Next interaction now']];
 const taskLabel = id => (XP.settings && XP.settings.config.tasks[id] ? XP.settings.config.tasks[id].label : id);
 const group = (label, ...kids) => h('div', { class: 'fld' }, h('span', {}, label), ...kids);
 
@@ -98,38 +102,56 @@ const experimentNow = () => (SS.st && SS.st.session ? SS.st.experiment : null);
 const experimentCommand = (command, extra = {}) => sact(() => api('/api/experiment/command', 'POST', { command, ...extra }));
 
 function buildExperimentCard() {
-  XL = { buttons: {}, nameFocused: false, complimentTouched: false };
-  const button = (command, label, key, cls = '') => {
-    const b = h('button', { type: 'button', class: cls, onclick: () => experimentCommand(command) }, label, key ? h('kbd', { class: 'k' }, key.toUpperCase()) : null);
+  XL = { buttons: {}, nameFocused: false, complimentTouched: false, editName: false, stepSig: '' };
+  const button = (command, label, key) => {
+    const b = h('button', { type: 'button', onclick: () => experimentCommand(command) }, label, key ? h('kbd', { class: 'k' }, key.toUpperCase()) : null);
     XL.buttons[command] = b;
     return b;
+  };
+  for (const [command, label, key] of XP_COMMANDS) button(command, label, key);
+  XL.buttons.trigger_now.onclick = async () => {
+    if (await ask({ title: 'Start the next interaction now?', body: 'This skips the rest of the interval. It is written to the log as a manual trigger.', ok: 'Start now' })) experimentCommand('trigger_now');
   };
   XL.title = h('div', { class: 'ttl', 'aria-live': 'polite' });
   XL.sub = h('div', { class: 'sub' });
   XL.bar = h('div', { class: 'xp-bar', hidden: true }, h('i'));
-  XL.tasks = h('div', { class: 'row xp-wrap' });
+  XL.tasks = h('ol', { class: 'xp-steps', 'aria-label': 'Tasks' });
 
   XL.name = h('input', { type: 'text', maxlength: 60, autocomplete: 'off', placeholder: 'Name, as Misty should say it', 'aria-label': 'Participant name' });
   XL.compliment = h('input', { type: 'text', maxlength: 60, autocomplete: 'off', placeholder: 'Compliment, e.g. blue shirt', 'aria-label': 'What Misty compliments' });
   XL.confirm = h('button', { type: 'submit', class: 'primary' }, 'Confirm');
   XL.preview = h('p', { class: 'hint' });
   XL.nameForm = h('form', { class: 'xp-name', hidden: true }, h('div', { class: 'row' }, XL.name, XL.compliment, XL.confirm), XL.preview);
-  XL.nameForm.addEventListener('submit', e => { e.preventDefault(); experimentCommand('confirm_name', { name: XL.name.value.trim(), compliment: XL.compliment.value.trim() }); });
+  XL.nameForm.addEventListener('submit', e => {
+    e.preventDefault(); XL.editName = false;
+    experimentCommand('confirm_name', { name: XL.name.value.trim(), compliment: XL.compliment.value.trim() });
+  });
   XL.name.addEventListener('input', renderExperimentCard);
   XL.compliment.addEventListener('input', () => { XL.complimentTouched = true; renderExperimentCard(); });
+  XL.editBtn = h('button', { type: 'button', class: 'sm ghost', onclick: () => { XL.editName = !XL.editName; renderExperimentCard(); if (XL.editName) XL.name.focus(); } }, 'Edit name');
 
-  XL.taskButtons = h('div', { class: 'xp-btns' },
-    button('start_task_timer', 'Start task timer', 't'), button('task_started', 'Task started', 'g'),
-    button('task_success', 'Task successful', 'y', 'primary'), button('task_reject', 'Reject', 'x'));
-  XL.otherButtons = h('div', { class: 'row xp-wrap' },
-    button('start', 'Start experiment', null, 'primary'), button('resume', 'Resume', null, 'primary'),
-    button('mark_arrived', 'Mark arrived'), button('set_home_here', 'Set home here'), button('trigger_now', 'Trigger next task now', null, 'sm ghost'));
-  XL.buttons.trigger_now.onclick = async () => {
-    if (await ask({ title: 'Trigger the next task now?', body: 'This skips the rest of the interval. It is written to the log as a manual trigger.', ok: 'Trigger now' })) experimentCommand('trigger_now');
-  };
+  XL.sayBtn = h('button', { type: 'button', class: 'sm ghost', onclick: () => experimentCommand('say_again') }, 'Say again');
+  XL.lines = h('div', { class: 'xp-lines' });
+  XL.linesBox = h('details', { class: 'xp-said', hidden: true }, h('summary', {}, 'Everything she said'), XL.lines);
+  XL.next = h('div', { class: 'xp-next' });      // the one thing to do now
+  XL.idle = h('p', { class: 'xp-wait' });        // shown instead when there is nothing to do
+  XL.more = h('div', { class: 'xp-more' });      // the few other things that are possible now
   XL.card = h('section', { class: 'card xp', hidden: true, 'aria-label': 'Experiment' },
-    h('div', { class: 'hd' }, h('h2', {}, 'Experiment'), XL.tasks), XL.title, XL.sub, XL.bar, XL.nameForm, XL.taskButtons, XL.otherButtons);
+    h('div', { class: 'hd' }, h('h2', {}, 'Experiment'), XL.tasks), XL.title, XL.sub, XL.bar, XL.nameForm, XL.next, XL.idle, XL.more, XL.linesBox);
   return XL.card;
+}
+
+// The next step for the state she is in: [primary command or null, other commands worth offering].
+function nextStep(x, allowed) {
+  const has = c => allowed.has(c);
+  switch (x.state) {
+    case 'READY': return ['start', []];
+    case 'IDLE': return has('start_task_timer') ? ['start_task_timer', ['trigger_now']] : [null, ['trigger_now']];
+    case 'TASK_RESPONSE': return ['task_started', ['task_success', 'task_reject']];
+    case 'TASK_ACTIVE': return ['task_success', ['task_reject']];
+    case 'PAUSED': return has('resume') ? ['resume', ['mark_arrived', 'set_home_here']] : ['set_home_here', ['mark_arrived']];
+    default: return [null, []];
+  }
 }
 
 // [headline, detail] for the state the experiment is in.
@@ -139,7 +161,7 @@ function describeExperiment(x) {
   switch (x.state) {
     case 'READY':
       if (x.starting) return ['Starting', 'Bringing up the camera stream and sensors. This can take a minute.'];
-      return ['Ready', x.error || 'Put Misty on her spot, facing the participant, then start the experiment.'];
+      return ['Ready', x.error || 'Put Misty on her spot, facing the participant.'];
     case 'FINDING': return ['Looking for the participant', ''];
     case 'APPROACHING': return ['Approaching the participant', which];
     case 'GREETING': return ['Greeting', x.last_line];
@@ -147,8 +169,8 @@ function describeExperiment(x) {
     case 'RETURNING': return ['Returning to her spot', ''];
     case 'IDLE':
       if (!left) return ['All tasks done', 'End the experiment when you are ready.'];
-      if (!x.timer_started) return ['Idle · timer not started', 'Start the task timer when the participant begins working.'];
-      return ['Idle', `Next: ${task.label}`];
+      if (!x.timer_started) return ['Waiting for the puzzle', 'Start the task timer when the participant begins.'];
+      return ['Working at her spot', `Next: ${task.label}`];
     case 'TASK_ASK': return [which, 'Asking'];
     case 'TASK_RESPONSE': return [which, 'Waiting for a response'];
     case 'TASK_ACTIVE': return [which, x.leading ? 'Leading the participant to her spot' : `In progress${x.at_home ? ', at her spot' : ''} (no time limit)`];
@@ -168,18 +190,48 @@ function renderExperimentCard() {
 
   XL.tasks.replaceChildren(...x.tasks.map((t, i) => {
     const kind = t.outcome === 'success' ? 'done' : t.outcome ? 'held' : x.on_task && i === x.task_index ? 'running' : 'pending';
-    return h('span', { class: 'st-chip', 'data-k': kind, title: t.outcome || (kind === 'running' ? 'current' : 'pending') },
-      t.outcome === 'success' ? ic('check') : null, `${i + 1} ${t.label}`, t.outcome && t.outcome !== 'success' ? ` · ${t.outcome}` : '');
+    return h('li', { 'data-k': kind, title: t.outcome || (kind === 'running' ? 'now' : 'to do') },
+      t.outcome === 'success' ? ic('check') : null, t.label, t.outcome && t.outcome !== 'success' ? ` · ${t.outcome}` : '');
   }));
 
+  let [primary, others] = nextStep(x, allowed);
+  if (primary && !allowed.has(primary)) primary = null;
+  others = others.filter(c => allowed.has(c));
+  const sig = `${primary}|${others}`;
+  if (XL.stepSig !== sig) {
+    XL.stepSig = sig;
+    for (const [command, b] of Object.entries(XL.buttons)) b.className = command === primary ? 'primary big' : 'sm ghost';
+    XL.next.replaceChildren(...(primary ? [XL.buttons[primary]] : []));
+    XL.more.replaceChildren(...others.map(c => XL.buttons[c]));
+  }
   for (const [command, b] of Object.entries(XL.buttons)) b.disabled = !allowed.has(command);
-  for (const command of ['start', 'resume', 'mark_arrived', 'set_home_here', 'trigger_now']) XL.buttons[command].hidden = !allowed.has(command);
+  const canEdit = allowed.has('confirm_name') && x.state !== 'AWAITING_NAME' && x.state !== 'READY';
+  if (!canEdit) XL.editName = false;
+  const canRepeat = allowed.has('say_again');
+  for (const [b, show] of [[XL.sayBtn, canRepeat], [XL.editBtn, canEdit]]) {
+    if (show && b.parentNode !== XL.more) XL.more.append(b);
+    else if (!show && b.parentNode) b.remove();
+  }
+  XL.sayBtn.title = x.last_line ? `Say again: "${x.last_line}"` : '';
+  const said = x.said || [];
+  XL.linesBox.hidden = !said.length;
+  if (XL.lines._k !== said.join('\n')) {
+    XL.lines._k = said.join('\n');
+    XL.lines.replaceChildren(...said.map((text, i) => h('button', { type: 'button', class: 'sm ghost', title: 'Say this again', onclick: () => experimentCommand('say_again', { index: i }) }, text)).reverse());
+  }
+  for (const b of XL.lines.children) b.disabled = !canRepeat;
+  setText(XL.editBtn, XL.editName ? 'Cancel' : 'Edit name');
+  XL.next.hidden = !primary;
+  XL.more.hidden = !XL.more.children.length;
+  const moving = !primary && x.state !== 'AWAITING_NAME' && x.state !== 'ENDED' && !(x.state === 'IDLE');
+  XL.idle.hidden = !moving;
+  setText(XL.idle, 'Nothing to do. Press Space to stop her.');
 
   const asking = x.state === 'AWAITING_NAME';
-  XL.nameForm.hidden = !allowed.has('confirm_name');
+  XL.nameForm.hidden = !(asking || (allowed.has('confirm_name') && (XL.editName || x.state === 'READY')));
   XL.nameForm.dataset.asking = asking ? 1 : 0;
   XL.compliment.hidden = !asking;
-  setText(XL.confirm, asking ? 'Confirm' : 'Correct name');
+  setText(XL.confirm, asking ? 'Confirm' : 'Save name');
   if (document.activeElement !== XL.name && !asking) XL.name.value = x.participant_name;
   if (asking && !XL.complimentTouched && x.compliment_suggestion) XL.compliment.value = x.compliment_suggestion;
   if (asking && !XL.nameFocused) { XL.nameFocused = true; XL.name.value = x.participant_name; XL.name.focus(); }
