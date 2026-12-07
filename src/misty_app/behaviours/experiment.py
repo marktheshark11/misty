@@ -1,7 +1,7 @@
 """The experiment protocol as a state machine.
 
     READY -> FINDING/APPROACHING -> GREETING (-> AWAITING_NAME -> GREETING) -> RETURNING -> IDLE
-    IDLE -> APPROACHING -> TASK_ASK -> TASK_RESPONSE -> (TASK_ACTIVE) -> (TASK_THANKS) -> RETURNING -> IDLE
+    IDLE -> APPROACHING -> TASK_ASK -> TASK_ACTIVE -> (TASK_THANKS) -> RETURNING -> IDLE
 
 One instance runs one session. It owns no HTTP and no loop: the caller calls `tick()`
 about ten times a second, passes researcher commands to `command()` and sensor presses
@@ -25,6 +25,7 @@ LOOK_UP_PITCH = -30  # at her spot, towards a participant standing over her
 
 class State(StrEnum):
     READY = "READY"
+    WAITING = "WAITING"
     FINDING = "FINDING"
     APPROACHING = "APPROACHING"
     GREETING = "GREETING"
@@ -114,7 +115,7 @@ class ExperimentBehaviour:
         self.log = log or (lambda type_, **fields: None)
         self.on_name = on_name or (lambda name: None)
         self.idle = IdleAnimator(robot, idle_variant, config.idle, seed)
-        self.interval, self.response = Timer(clock), Timer(clock)
+        self.interval, self.response, self.approach_delay = Timer(clock), Timer(clock), Timer(clock)
 
         self.state = State.READY
         self.name = name
@@ -138,7 +139,7 @@ class ExperimentBehaviour:
         self._paused_from = None          # (state, begin) to go back to on resume
         self._looked_at_participant = False
         self._tick_by_state = {
-            State.FINDING: self._tick_approach, State.APPROACHING: self._tick_approach,
+            State.WAITING: self._tick_waiting, State.FINDING: self._tick_approach, State.APPROACHING: self._tick_approach,
             State.RETURNING: self._tick_returning, State.IDLE: self._tick_idle,
             State.TASK_RESPONSE: self._tick_response, State.TASK_ACTIVE: self._tick_active,
         }
@@ -180,14 +181,14 @@ class ExperimentBehaviour:
                 commands.append("mark_arrived")
             if paused_state in (None, State.RETURNING, State.IDLE):
                 commands.append("set_home_here")
+        elif state is State.WAITING:
+            commands.append("start_now")
         elif state is State.IDLE and self.tasks_left:
             commands.append("trigger_now")
             if not self.timer_started:
                 commands.append("start_task_timer")
         elif state in TASK_STATES:
             commands += ["task_success", "task_reject"]
-            if state is State.TASK_RESPONSE:
-                commands.append("task_started")
         return commands
 
     def on_sensor(self, sensor, part):
@@ -210,6 +211,7 @@ class ExperimentBehaviour:
         self._halt()
         self.interval.pause()
         self.response.pause()
+        self.approach_delay.pause()
         self._paused_from = (self.state, self._begin)
         self.pause_reason = reason
         self._enter(State.PAUSED, reason=reason)
@@ -241,7 +243,7 @@ class ExperimentBehaviour:
 
     def snapshot(self) -> dict:
         timer = None
-        for kind, countdown in (("interval", self.interval), ("response", self.response)):
+        for kind, countdown in (("approach_delay", self.approach_delay), ("interval", self.interval), ("response", self.response)):
             if countdown.remaining is not None:
                 timer = {"kind": kind, "total_s": countdown.total, "remaining_s": round(countdown.remaining, 2),
                          "running": countdown.running}
@@ -263,6 +265,7 @@ class ExperimentBehaviour:
             "leading": self.leading,
             "at_home": self.at_home,
             "last_line": self.last_line,
+            "repeat_text": self._repeat_target()[1] if self.said else "",
             "said": [line["text"] for line in self.said],
             "allowed": self.allowed(),
         }
@@ -277,12 +280,22 @@ class ExperimentBehaviour:
 
     # ------------------------------------------------------------------ commands
 
-    def _cmd_start(self):
+    def _cmd_start(self, delay_s=120):
         self.navigator.set_home()
         self.log("exp_start", order=self.order, condition="B" if self.personal else "A", idle_variant=self.idle_variant)
         self._trip = "greeting"
         self._log_task("triggered")
-        self._enter(State.FINDING, self.approach.start, "start")
+        self.approach_delay.start(max(0, float(delay_s)))
+        self._enter(State.WAITING, reason="start")
+
+    def _tick_waiting(self):
+        if self.approach_delay.elapsed:
+            self.approach_delay.clear()
+            self._enter(State.FINDING, self.approach.start, "wait complete")
+
+    def _cmd_start_now(self):
+        self.approach_delay.clear()
+        self._enter(State.FINDING, self.approach.start, "started early")
 
     def _cmd_confirm_name(self, name="", compliment=None):
         self.name = str(name).strip()[:60]
@@ -303,7 +316,7 @@ class ExperimentBehaviour:
         self.timer_started = True
         self._trigger_task("manual")
 
-    def _cmd_task_started(self):
+    def _mark_task_started(self):
         self.response.clear()
         self._log_task("started")
         self._enter(State.TASK_ACTIVE, self._lead_home if self.task.follow_home else None, "started")
@@ -318,6 +331,7 @@ class ExperimentBehaviour:
         (state, begin), self._paused_from = self._paused_from, None
         self.interval.resume()
         self.response.resume()
+        self.approach_delay.resume()
         self._enter(state, begin, "resumed")
 
     def _cmd_mark_arrived(self):
@@ -334,15 +348,27 @@ class ExperimentBehaviour:
     def _cmd_say_again(self, index=None):
         """Repeat a line she has said, the last one by default, when the participant did not hear it."""
         if index is None:
-            index = len(self.said) - 1
-        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(self.said):
-            raise CommandRejected(f"there is no line {index!r} to say again")
-        line = self.said[index]
+            key, text = self._repeat_target()
+        else:
+            if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(self.said):
+                raise CommandRejected(f"there is no line {index!r} to say again")
+            line = self.said[index]
+            key, text = line["key"], line["text"]
 
         def perform(cancel):
-            self.log("exp_say", line=line["key"], text=line["text"], repeat=True)
-            best_effort("say again", lambda: self.robot.voice.speak_and_wait(line["text"], cancel))
+            self.log("exp_say", line=key, text=text, repeat=True)
+            best_effort("say again", lambda: self.robot.voice.speak_and_wait(text, cancel))
         self._repeat.start(perform)
+
+    def _repeat_target(self):
+        """Return the exact text the default repeat action will say."""
+        if self.state in TASK_STATES and self.task.repeat:
+            key = self.task.repeat
+            return key, self._line(key)
+        if self.said:
+            line = self.said[-1]
+            return line["key"], line["text"]
+        return "", ""
 
     def _cmd_end(self):
         self.end()
@@ -429,10 +455,10 @@ class ExperimentBehaviour:
 
     def _open_response_window(self):
         self._log_task("ask_end")
-        self._enter(State.TASK_RESPONSE)
-        self.response.start(self.config.response_window_s)
-        if self._early_outcome:
-            self._finish_task(*self._early_outcome)
+        early_outcome, self._early_outcome = self._early_outcome, None
+        self._mark_task_started()
+        if early_outcome:
+            self._finish_task(*early_outcome)
 
     def _tick_response(self):
         if self.response.elapsed:

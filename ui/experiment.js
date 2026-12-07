@@ -12,11 +12,11 @@ const XP = {
   order: null,                               // task ids in the order they will be asked
   settings: null,                            // { config, problems } from the server
 };
-const XP_KEYS = { t: 'start_task_timer', g: 'task_started', y: 'task_success', x: 'task_reject' };
+const XP_KEYS = { t: 'start_task_timer', y: 'task_success', x: 'task_reject' };
 // [command, label, hotkey]: every researcher command the live card can show.
-const XP_COMMANDS = [['start', 'Start experiment'], ['start_task_timer', 'Start task timer', 't'], ['task_started', 'Task started', 'g'],
+const XP_COMMANDS = [['start', 'Start experiment'], ['start_task_timer', 'Start task timer', 't'],
   ['task_success', 'Task successful', 'y'], ['task_reject', 'Reject', 'x'], ['resume', 'Resume'], ['mark_arrived', 'Mark arrived'],
-  ['set_home_here', 'Set home here'], ['trigger_now', 'Next interaction now']];
+  ['set_home_here', 'Set home here'], ['trigger_now', 'Next interaction now'], ['start_now', 'Start now']];
 const taskLabel = id => (XP.settings && XP.settings.config.tasks[id] ? XP.settings.config.tasks[id].label : id);
 const group = (label, ...kids) => h('div', { class: 'fld' }, h('span', {}, label), ...kids);
 
@@ -137,6 +137,17 @@ function buildExperimentCard() {
   XL.sayBtn = h('button', { type: 'button', class: 'sm ghost', onclick: () => experimentCommand('say_again') }, 'Say again');
   XL.lines = h('div', { class: 'xp-lines' });
   XL.linesBox = h('details', { class: 'xp-said', hidden: true }, h('summary', {}, 'Everything she said'), XL.lines);
+  XL.doneTime = h('p', { class: 'xp-done-time mono' });
+  XL.doneStop = h('button', { type: 'button', class: 'danger big xp-done-stop', disabled: true, onclick: async () => {
+    XL.doneDialog.close();
+    await endSession({ confirm: false });
+  } }, 'Stop experiment at 20:00');
+  XL.doneDialog = h('dialog', { class: 'xp-done', 'aria-labelledby': 'xp-done-title' },
+    h('div', { class: 'xp-done-body' }, h('h2', { id: 'xp-done-title' }, 'All tasks are finished'),
+      h('p', {}, 'Keep the experiment running until the session timer reaches 20 minutes.'), XL.doneTime,
+      h('div', { class: 'xp-done-actions' }, XL.doneStop,
+        h('button', { type: 'button', class: 'sm ghost', onclick: () => XL.doneDialog.close() }, 'Keep waiting'))));
+  document.body.append(XL.doneDialog);
   XL.next = h('div', { class: 'xp-next' });      // the one thing to do now
   XL.idle = h('p', { class: 'xp-wait' });        // shown instead when there is nothing to do
   XL.more = h('div', { class: 'xp-more' });      // the few other things that are possible now
@@ -150,8 +161,9 @@ function nextStep(x, allowed) {
   const has = c => allowed.has(c);
   switch (x.state) {
     case 'READY': return ['start', []];
+    case 'WAITING': return ['start_now', []];
     case 'IDLE': return has('start_task_timer') ? ['start_task_timer', ['trigger_now']] : [null, ['trigger_now']];
-    case 'TASK_RESPONSE': return ['task_started', ['task_success', 'task_reject']];
+    case 'TASK_RESPONSE': return [null, ['task_success', 'task_reject']];
     case 'TASK_ACTIVE': return ['task_success', ['task_reject']];
     case 'PAUSED': return has('resume') ? ['resume', ['mark_arrived', 'set_home_here']] : ['set_home_here', ['mark_arrived']];
     default: return [null, []];
@@ -166,6 +178,7 @@ function describeExperiment(x) {
     case 'READY':
       if (x.starting) return ['Starting', 'Bringing up the camera stream and sensors. This can take a minute.'];
       return ['Ready', x.error || 'Put Misty on her spot, facing the participant.'];
+    case 'WAITING': return ['Waiting before approach', 'The puzzle and experiment timers are running. Misty will wait two minutes before approaching, or you can start now.'];
     case 'FINDING': return ['Looking for the participant', ''];
     case 'APPROACHING': return ['Approaching the participant', which];
     case 'GREETING': return ['Greeting', x.last_line];
@@ -217,7 +230,9 @@ function renderExperimentCard() {
     if (show && b.parentNode !== XL.more) XL.more.append(b);
     else if (!show && b.parentNode) b.remove();
   }
-  XL.sayBtn.title = x.last_line ? `Say again: "${x.last_line}"` : '';
+  const repeatText = x.repeat_text || x.last_line;
+  setText(XL.sayBtn, repeatText ? `Repeat: “${repeatText}”` : 'Repeat last');
+  XL.sayBtn.title = repeatText ? `Misty will say: ${repeatText}` : '';
   const said = x.said || [];
   XL.linesBox.hidden = !said.length;
   if (XL.lines._k !== said.join('\n')) {
@@ -230,7 +245,7 @@ function renderExperimentCard() {
   XL.more.hidden = !XL.more.children.length;
   const moving = !primary && x.state !== 'AWAITING_NAME' && x.state !== 'ENDED' && !(x.state === 'IDLE');
   XL.idle.hidden = !moving;
-  setText(XL.idle, 'Nothing to do. Press Space to stop her.');
+  setText(XL.idle, x.state === 'WAITING' ? 'Misty is waiting for the two minute delay to finish.' : 'Nothing to do. Press Space to stop her.');
 
   const asking = x.state === 'AWAITING_NAME';
   XL.nameForm.hidden = !(asking || (allowed.has('confirm_name') && (XL.editName || x.state === 'READY')));
@@ -250,7 +265,24 @@ function renderExperimentCard() {
     const compliment = detail ? ' ' + lines.compliment.replace('{detail}', detail) : ' (no compliment: the field is empty)';
     setText(XL.preview, `Misty will say: "${formatSay(lines.greeting_b_ack, name, true)}${compliment}"`);
   }
+  maybeShowAllTasksDone(x);
   tickExperiment();
+}
+
+function maybeShowAllTasksDone(x) {
+  const sessionId = SS.st && SS.st.session && SS.st.session.id;
+  if (!sessionId || x.state !== 'IDLE' || x.task_index < x.tasks.length || XL.doneFor === sessionId) return;
+  XL.doneFor = sessionId;
+  const update = () => {
+    const elapsedS = tSession();
+    const remaining = Math.max(0, 1200 - elapsedS);
+    setText(XL.doneTime, remaining ? `Session time ${mmss(elapsedS)} · Stop available in ${mmss(remaining)}` : `Session time ${mmss(elapsedS)} · 20 minutes reached`);
+    XL.doneStop.disabled = remaining > 0;
+  };
+  update();
+  XL.doneDialog.showModal();
+  XL.doneTick = setInterval(update, 500);
+  XL.doneDialog.addEventListener('close', () => { clearInterval(XL.doneTick); XL.doneTick = 0; }, { once: true });
 }
 
 // Runs four times a second: the countdown between polls.
@@ -263,7 +295,7 @@ function tickExperiment() {
   const left = Math.max(0, timer.remaining_s - (timer.running ? elapsed() : 0));
   XL.bar.firstChild.style.width = (100 * left / timer.total_s) + '%';
   XL.bar.dataset.frozen = timer.running ? 0 : 1;
-  const what = timer.kind === 'interval' ? 'next task in' : 'time left';
+  const what = timer.kind === 'interval' ? 'next task in' : timer.kind === 'approach_delay' ? 'Misty approaches in' : 'time left';
   setText(XL.sub, `${sub ? sub + ' · ' : ''}${what} ${mmss(Math.ceil(left))}${timer.running ? '' : ' (frozen)'}`);
 }
 
@@ -279,7 +311,8 @@ const XE = { form: null, dirty: false };
 const XE_LINES = [
   ['greeting_a', 'Greeting, condition A'], ['greeting_b_open', 'Greeting, condition B: asks the name'],
   ['greeting_b_ack', 'After the name (B)'], ['compliment', 'Compliment (B); {detail} is what the researcher confirms'],
-  ['ask_foot_button', 'Task: foot button'], ['ask_head_pat', 'Task: head pat'], ['ask_letter', 'Task: letter'], ['ask_queen', 'Task: Queen of hearts'],
+  ['ask_foot_button', 'Task: foot button'], ['ask_head_pat', 'Task: head pat'], ['repeat_head_pat', 'Repeat head pat'],
+  ['ask_letter', 'Task: letter'], ['ask_queen', 'Task: Queen of hearts'], ['repeat_queen', 'Repeat Queen of hearts'],
   ['follow_me', 'When she starts leading'], ['thanks', 'Thanks after a completed task'],
 ];
 const XE_NUMBERS = [
@@ -364,5 +397,5 @@ function experimentSummaryCard(rows) {
       h('tbody', {}, ...rows.filter(r => r.position !== '0').map(r => h('tr', {},
         cell('td', r.position), cell('td', taskLabel(r.task)), cell('td', r.outcome || 'not finished'),
         cell('td', r.completion_source.replace('sensor:', '').replace(/:/g, ' ') || '–'), cell('td', seconds(r.response_latency_s)), cell('td', seconds(r.paused_s)))))),
-    h('p', { class: 'hint' }, 'Response is the time from the end of the ask to Task started or the outcome, without paused time. tasks.csv has every timestamp.'));
+    h('p', { class: 'hint' }, 'Task start is recorded automatically when Misty finishes the prompt. Task phases are included in experiment.csv.'));
 }

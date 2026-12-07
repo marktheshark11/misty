@@ -113,7 +113,7 @@ function index(e) {
 const cueOf = fid => (SS.idx.fire[fid] || {}).cue_id;
 const elapsed = () => (performance.now() - SS.at) / 1000;
 const tSession = () => (SS.st && SS.st.session ? SS.st.session.t_session + elapsed() : 0);
-const tPuzzle = () => (SS.st && SS.st.session && SS.st.session.t_puzzle != null ? SS.st.session.t_puzzle + elapsed() : null);
+const tPuzzle = () => (SS.st && SS.st.session && SS.st.session.t_puzzle != null ? SS.st.session.t_puzzle + (SS.st.session.puzzle_paused || SS.st.session.puzzle_ended ? 0 : elapsed()) : null);
 const pausedNow = () => !!(SS.st && SS.st.timeline && SS.st.timeline.state === 'paused');
 
 // ---------- header pills and clock ----------
@@ -170,6 +170,7 @@ function renderClock() {
   setAttr(c, 'data-on', t != null ? 1 : 0);
   setText($('#clock-t'), SS.st && SS.st.session ? (t != null ? mmss(t) : 'not started') : '--:--');
 }
+function puzzleAction(action) { return sact(() => api('/api/study/puzzle', 'POST', { action }), action === 'end' ? 'Puzzle ended' : action === 'pause' ? 'Puzzle timer paused' : 'Puzzle timer resumed'); }
 function renderConn() {
   if (!L) return;
   const lost = SS.fails >= 3;
@@ -280,12 +281,17 @@ function buildLive() {
   const respCard = L.respCard = h('section', { class: 'card' }, h('div', { class: 'hd' }, h('h2', {}, 'Response')), L.respFor, L.respBox, L.markInfo);
 
   L.msBox = h('div', { class: 'ms-row' });
-  L.note = h('input', { type: 'text', placeholder: 'Note, Enter to log with a timestamp', maxlength: 300, autocomplete: 'off', 'aria-label': 'Note', id: 'note-in' });
+  L.note = h('textarea', { placeholder: 'Write any observations about this puzzle', rows: 3, 'aria-label': 'Puzzle notes', id: 'note-in' });
   L.notes = h('ul', { class: 'notes' });
   const sendNote = () => { const t = L.note.value.trim(); if (!t) return; L.note.value = ''; sact(() => api('/api/study/note', 'POST', { text: t }), 'Note logged'); };
-  L.note.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendNote(); } });
-  const msCard = L.msCard = h('section', { class: 'card' }, h('h2', {}, 'Milestones'), L.msBox,
-    h('div', { class: 'note-row' }, L.note, h('button', { type: 'button', class: 'sm', onclick: sendNote }, 'Log note')), L.notes);
+  L.note.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendNote(); } });
+  const msCard = L.msCard = h('section', { class: 'card' }, h('h2', {}, 'Milestones'), L.msBox);
+  L.notesCard = h('section', { class: 'card' }, h('h2', {}, 'Puzzle notes'),
+    h('div', { class: 'note-row' }, L.note, h('button', { type: 'button', class: 'sm', onclick: sendNote }, 'Save note')), h('p', { class: 'hint' }, 'Notes are free text, timestamped, and included in the experiment CSV. Use Ctrl+Enter to save.'), L.notes);
+  L.puzzleCard = h('section', { class: 'card' }, h('h2', {}, 'Puzzle timer'), h('p', { class: 'puzzle-time mono' }), h('div', { class: 'note-row' },
+    h('button', { type: 'button', class: 'sm', onclick: () => puzzleAction(SS.st.session.puzzle_paused ? 'resume' : 'pause') }),
+    h('button', { type: 'button', class: 'danger sm', onclick: () => puzzleAction('end') }, 'End puzzle')));
+  L.puzzleTime = $('.puzzle-time', L.puzzleCard); L.puzzleToggle = L.puzzleCard.querySelector('button');
 
   L.tlCtrl = h('div', { class: 'tl-ctrl' });
   L.pauseBtn = h('button', { type: 'button', onclick: togglePause });
@@ -300,9 +306,18 @@ function buildLive() {
   L.tlHead = h('span', { class: 'mut' });
   const tlCard = h('section', { class: 'card tl-wrap' }, h('div', { class: 'hd' }, h('h2', {}, 'Timeline'), L.tlHead), L.tlCtrl, L.tlList, L.tlEmpty);
 
-  L.cueBox = h('div', { class: 'cues' });
-  const cueCard = h('section', { class: 'card' }, h('h2', {}, 'Cues'), L.cueBox,
-    h('p', { class: 'legend' }, h('b', {}, 'Click or key'), ' queues the cue. ', h('b', {}, 'Shift + click or key'), ' interrupts the running cue. While paused, C R K Q act on the re-entry block.'));
+  L.cueBox = h('p', { class: 'mut' }, 'No cue has run yet.');
+  L.repeatCueLabel = h('span', {}, 'Repeat last');
+  L.repeatCue = h('button', { type: 'button', class: 'sm', onclick: repeatLast }, ic('undo'), L.repeatCueLabel);
+  L.sayInput = h('textarea', { rows: 3, maxlength: 2000, placeholder: 'Type anything for Misty to say', 'aria-label': 'Text for Misty to say' });
+  const sayText = async () => {
+    const text = L.sayInput.value.trim(); if (!text) return;
+    const result = await sact(() => api('/api/study/say', 'POST', { text }), 'Misty is speaking');
+    if (result) L.sayInput.value = '';
+  };
+  L.sayInput.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sayText(); } });
+  const cueCard = h('section', { class: 'card' }, h('h2', {}, 'Cues'), L.cueBox, L.repeatCue,
+    h('h3', {}, 'Say something'), L.sayInput, h('button', { type: 'button', class: 'primary', onclick: sayText }, 'Speak'));
   L.pvImg = h('img', { alt: 'Misty camera preview', draggable: false });
   L.pvImg.addEventListener('error', () => { if (L.pvImg.dataset.mode === 'stream') { SS.pvFail = performance.now(); L.pvImg.removeAttribute('src'); L.pvImg.dataset.mode = ''; } });
   L.pvTag = h('span', { class: 'tg' }, 'Still'); L.pvOv = h('div', { class: 'ov' }, 'Waiting for the first frame');
@@ -318,7 +333,7 @@ function buildLive() {
   L.endBtn = h('button', { type: 'button', class: 'danger', onclick: endSession }, 'End session');
   L.foot.append(L.fP, L.fM, L.fC, L.fT, h('span', {}, 'Session ', L.fS), L.meter, L.lapBtn, h('span', { class: 'grow' }), L.endBtn);
 
-  L.nowCol = h('div', { class: 'col', 'aria-label': 'Now' }, buildExperimentCard(), banner, re, respCard, msCard);
+  L.nowCol = h('div', { class: 'col', 'aria-label': 'Now' }, buildExperimentCard(), banner, re, L.puzzleCard, L.notesCard, respCard, msCard);
   L.tlCol = h('div', { class: 'col', 'aria-label': 'Timeline' }, tlCard);
   L.grid = h('div', { class: 'live' }, L.nowCol, L.tlCol, h('div', { class: 'col rail', 'aria-label': 'Cues and robot' }, cueCard, robotCard));
   root.append(h('div', { class: 'sgrow' }, L.grid, buildEvCard()), L.foot);
@@ -346,6 +361,12 @@ function renderLive() {
   const st = SS.st, tl = st.timeline, run = st.cue.running, paused = pausedNow(), ses = st.session, xp = !!st.experiment;
   L.banner.hidden = L.tlCol.hidden = L.respCard.hidden = L.msCard.hidden = xp; setAttr(L.grid, 'data-xp', xp ? 1 : 0);
   renderExperimentCard();
+  const ps = ses.puzzle_paused, pe = ses.puzzle_ended;
+  setText(L.puzzleTime, tPuzzle() == null ? '—' : mmss(tPuzzle()));
+  setHtmlOnce(L.puzzleToggle, ps ? 'resume' : 'pause', () => [ic(ps ? 'play' : 'pause'), ps ? 'Resume' : 'Pause puzzle']);
+  L.puzzleToggle.disabled = pe;
+  L.puzzleCard.querySelector('.danger').disabled = pe;
+  if (pe) { L.puzzleCard.dataset.ended = '1'; } else delete L.puzzleCard.dataset.ended;
   // banner
   let state, ttl, sub = '', ticks = null, tag = false;
   if (run) {
@@ -357,8 +378,8 @@ function renderLive() {
     state = 'paused'; ttl = 'Paused';
     const p = SS.idx.pause, nx = p && SS.ev.get(p.seq + 1), why = nx && nx.type === 'stop' ? 'by STOP' : nx && nx.type === 'safety' ? `by safety stop (${nx.reason})` : 'by you';
     sub = `Paused ${why} at ${p ? mmss(p.t_puzzle != null ? p.t_puzzle : p.t_session) : '--:--'}`;
-  } else if (ses.t_puzzle == null) {
-    state = 'waiting'; ttl = 'Waiting for puzzle start'; sub = 'Press Puzzle start when the participant begins. The timeline starts then.';
+  } else if (tl && tl.state === 'idle') {
+    state = 'waiting'; ttl = 'Puzzle timer running'; sub = 'Mark the first milestone when the participant begins to start the timeline.';
   } else {
     state = 'idle'; ttl = tl && tl.state === 'done' ? 'Timeline finished' : 'Idle';
   }
@@ -519,17 +540,6 @@ async function jumpTo(e) {
 const CUE_KEYS = [];
 function buildCueBoard() {
   L.cueEls = {};
-  const ms = macros();
-  L.cueBox.replaceChildren(...ms.map(m => {
-    const types = [...new Set((m.steps || []).map(s => s.type))].filter(t => ICON[t]);
-    const stt = h('span', { class: 'stt' });
-    const b = h('button', { type: 'button', class: 'cue', 'data-id': m.id, onclick: e => cueCardClick(m, e.shiftKey ? 'interrupt' : 'queue'), title: `${m.name}${m.hotkey ? ` (${m.hotkey.toUpperCase()})` : ''}. Shift to interrupt.` },
-      h('span', { class: 'r1' }, h('span', { class: 'nm' }, m.name), m.hotkey ? h('kbd', { class: 'k' }, m.hotkey.toUpperCase()) : null),
-      h('span', { class: 'ty', title: types.map(t => TYPE_LABEL[t] || t).join(', ') }, ...types.map(t => ic(t))), stt);
-    L.cueEls[m.id] = { b, stt, m };
-    return b;
-  }));
-  if (!ms.length) L.cueBox.append(h('p', { class: 'emptyline' }, 'No cues yet. Create some in Setup mode.'));
 }
 function cueCardClick(m, mode) {
   const c = L.cueEls[m.id];
@@ -538,6 +548,13 @@ function cueCardClick(m, mode) {
 }
 function renderCues() {
   const st = SS.st, run = st.cue.running, runId = run ? cueOf(run.fire_id) : null;
+  const last = st.last_cue;
+  const canRepeatSpeech = !!(st.experiment && (st.experiment.allowed || []).includes('say_again'));
+  setText(L.cueBox, canRepeatSpeech ? `Last spoken: ${st.experiment.last_line}` : last ? `Last cue: ${last.name}` : 'No cue has run yet.');
+  const repeatText = canRepeatSpeech && st.experiment.repeat_text;
+  setText(L.repeatCueLabel, repeatText ? `Repeat: “${repeatText}”` : 'Repeat last');
+  L.repeatCue.title = repeatText ? `Misty will say: ${repeatText}` : 'Repeat the last cue or spoken line';
+  L.repeatCue.disabled = !canRepeatSpeech && (!last || !last.cue_id);
   const q = {}; st.cue.queue.forEach((x, i) => { const id = cueOf(x.fire_id); if (id) (q[id] = q[id] || []).push(i + 1); });
   for (const [id, c] of Object.entries(L.cueEls)) {
     const motion = (c.m.steps || []).some(s => MOTION.includes(s.type));
@@ -551,6 +568,11 @@ function renderCues() {
       c.stt.replaceChildren(...(s === 'locked' ? [ic('lock')] : s === 'running' ? [ic('play')] : []), txt);
     }
   }
+}
+function repeatLast() {
+  const exp = SS.st && SS.st.experiment;
+  if (exp && (exp.allowed || []).includes('say_again')) return experimentCommand('say_again');
+  return sact(() => api('/api/study/cue/repeat', 'POST', {}), 'Repeated last cue');
 }
 
 // -- preview + mini sensors
@@ -654,13 +676,14 @@ const LUCIDE = {
   'shield-alert': '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
   'flag': '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/>',
   'sticky-note': '<path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/>',
+  'clock': '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   'circle-check': '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
   'audio-lines': '<path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/>',
   'mic-off': '<line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/>',
   'scissors': '<circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/>',
 };
 // [id, header word, lane height, icon]
-const LANES = [['notes', 'Notes', 24, 'flag'], ['cues', 'Cues', 26, 'message-square-text'], ['marks', 'Marks', 24, 'tag'], ['feet', 'Feet', 24, 'footprints'], ['touch', 'Touch', 24, 'hand'], ['face', 'Face', 24, 'scan-face'], ['obstacle', 'Obstacle', 24, 'triangle-alert'], ['status', 'Status', 24, 'wifi'], ['sound', 'Sound', 36, 'audio-lines']];
+const LANES = [['puzzle', 'Puzzle', 24, 'clock'], ['notes', 'Notes', 24, 'flag'], ['cues', 'Cues', 26, 'message-square-text'], ['marks', 'Marks', 24, 'tag'], ['feet', 'Feet', 24, 'footprints'], ['touch', 'Touch', 24, 'hand'], ['face', 'Face', 24, 'scan-face'], ['obstacle', 'Obstacle', 24, 'triangle-alert'], ['status', 'Status', 24, 'wifi'], ['sound', 'Sound', 36, 'audio-lines']];
 const MINW = { feet: 40, cues: 24 }; // narrowest a bar is drawn; shorter episodes still get a readable pill
 const FOOT_TAG = { front_left: 'FL', front_right: 'FR', back_left: 'BL', back_right: 'BR' };
 const SV = 'http://www.w3.org/2000/svg';
@@ -693,11 +716,17 @@ function deriveItems(evs, off, now) {
     if (e.t_session == null) continue;
     const t = e.t_session - off, k = e.seq != null ? e.seq : e.t_wall, tm = mmss(t);
     switch (e.type) {
+      case 'puzzle': {
+        const label = { start: 'Puzzle started', pause: 'Puzzle paused', resume: 'Puzzle resumed', end: 'Puzzle ended' }[e.action] || `Puzzle ${e.action}`;
+        tick('puzzle', k, t, label, { icon: 'clock', word: label, tone: e.action === 'end' ? 'neutral' : 'accent', tip: `${tm} · ${label}` });
+        break;
+      }
       case 'cue_fire': fires[e.fire_id] = { name: e.name, k }; break;
       case 'cue_start': if (fires[e.fire_id]) fires[e.fire_id].t0 = t; break;
       case 'cue_end': { const f = fires[e.fire_id]; if (f && f.t0 != null) { bar('cues', f.k, f.t0, t, { status: e.status }, f.name, { icon: 'message-square-text', word: 'Cue', tone: e.status === 'done' ? 'accent' : e.status === 'error' ? 'err' : 'held', lbl: [f.name], tip: `${mmss(f.t0)} · Cue ${f.name} · ${e.status} · ${dur(t - f.t0)}` }); f.done = true; } break; }
       case 'milestone': tick('notes', k, t, e.label, { icon: 'flag', word: 'Milestone', tone: 'accent', ms: true, tip: `${tm} · Milestone ${e.label}` }); break;
       case 'note': tick('notes', k, t, e.text, { icon: 'sticky-note', word: 'Note', tone: 'neutral', tip: `${tm} · Note: ${e.text || ''}` }); break;
+      case 'researcher_say': tick('cues', k, t, e.text, { icon: 'message-square-text', word: 'Spoken text', tone: 'neutral', tip: `${tm} · Misty said: ${e.text || ''}` }); break;
       case 'mark': if (!undone.has(e.seq)) tick('marks', k, t, e.code, { icon: 'tag', word: 'Mark', tone: 'neutral', tip: `${tm} · Mark ${e.code} ${e.label || ''}`.trim() }); break;
       case 'recording':
         if (e.source === 'misty' && e.action === 'dropout') tick('sound', k, t, 'dropout', { icon: 'mic-off', word: 'Audio dropout', tone: 'err', tip: `${tm} · Audio dropout${e.gap_s != null ? ` · ${(+e.gap_s).toFixed(2)} s gap` : ''}` });
@@ -941,11 +970,11 @@ function buildSumTrack(s) {
 }
 
 // ---------- ending a session ----------
-async function endSession() {
+async function endSession(options = {}) {
   const xp = !!(SS.st && SS.st.experiment);
-  const ok = await ask(xp
-    ? { title: 'End the experiment?', body: 'Misty stops where she is and goes off duty. The recordings stop and the CSV exports are written. The session cannot be re-opened afterwards.', ok: 'End experiment', danger: true }
-    : { title: 'End this session?', body: 'This stops the Misty and laptop recordings and writes the CSV exports. The session cannot be re-opened afterwards.', ok: 'End session', danger: true });
+  const ok = options.confirm === false || await ask(xp
+      ? { title: 'End the experiment?', body: 'Misty stops where she is and goes off duty. The recordings stop and one experiment CSV is written. The session cannot be re-opened afterwards.', ok: 'End experiment', danger: true }
+    : { title: 'End this session?', body: 'This stops the Misty and laptop recordings and writes one experiment CSV. The session cannot be re-opened afterwards.', ok: 'End session', danger: true });
   if (!ok) return;
   L.endBtn.disabled = true;
   try {
@@ -979,9 +1008,10 @@ async function openPast(s) {
 async function fillSummary(sum, rec) {
   try {
     const get = async f => { const r = await fetch(`/api/study/sessions/${sum.id}/${f}`, { cache: 'no-store' }); if (!r.ok) throw new Error(f + ': HTTP ' + r.status); return r.text(); };
-    const [evT, cuT, meta, evJ, seT, lvJ, taT] = await Promise.all([get('events.csv'), get('cues.csv'), get('meta.json'), get('events.json').catch(() => null), get('sensors.csv').catch(() => null), get('audio_levels.json').catch(() => null), get('tasks.csv').catch(() => null)]);
-    sum.tasks = taT ? parseCsv(taT) : null;
+    const [evT, meta, evJ, lvJ] = await Promise.all([get('experiment.csv'), get('meta.json'), get('events.json').catch(() => null), get('audio_levels.json').catch(() => null)]);
     const rows = parseCsv(evT), det = r => { try { return r.detail ? JSON.parse(r.detail) : {}; } catch { return {}; } };
+    const taskRows = rows.filter(r => r.type === 'task_summary').map(r => { const task = det(r); task.position = String(task.position); return task; });
+    sum.tasks = taskRows.length ? taskRows : null;
     const undone = new Set(rows.filter(r => r.type === 'mark_undo').map(r => String(det(r).mark_seq)));
     sum.duration = Math.max(0, ...rows.map(r => +r.t_session || 0));
     const M = JSON.parse(meta);
@@ -994,11 +1024,8 @@ async function fillSummary(sum, rec) {
     for (const r of rows) if (r.type === 'mark' && !undone.has(r.seq)) sum.marks[`${r.code} ${r.label}`] = (sum.marks[`${r.code} ${r.label}`] || 0) + 1;
     sum.undone = undone.size;
     try { sum.evs = evJ ? JSON.parse(evJ) : null; } catch { sum.evs = null; }
-    sum.hasSensors = seT != null;
     const fl = (name, bytes, note) => sum.files.push({ name, bytes, note });
-    fl('events.csv', new Blob([evT]).size); fl('cues.csv', new Blob([cuT]).size);
-    if (seT != null) fl('sensors.csv', new Blob([seT]).size, 'one row per contact or episode');
-    if (taT) fl('tasks.csv', new Blob([taT]).size, 'experiment: one row per task, with outcome and latency');
+    fl('experiment.csv', new Blob([evT]).size, 'all timestamped events, puzzle notes, task phases, and sensor events');
     fl('meta.json', new Blob([meta]).size);
     fl('events.jsonl', null, 'append-only log, never rewritten');
     if (rec && rec.misty.file && rec.misty.file.includes(sum.id)) sum.dir = rec.misty.file.replace(/[\\/][^\\/]*$/, ''); // misty.mp4 itself is in the Audio card
@@ -1061,7 +1088,7 @@ function renderSummary() {
     !s.loading && !s.error && (s.afiles || []).some(f => audioRank(f.name) >= 0) ? (s.audioCard || (s.audioCard = h('section', { class: 'card' }), fillAudio(s), s.audioCard)) : null,
     h('section', { class: 'card' }, h('h2', {}, 'Files'),
       h('ul', { class: 'files' }, ...(s.files || []).map(f => h('li', {}, h('span', { class: 'mono' }, f.name), h('span', { class: 'sz' }, fmtBytes(f.bytes)), h('span', { class: 'mut' }, f.note || '')))),
-      h('div', { class: 'pre-actions' }, link('events.csv'), link('cues.csv'), s.hasSensors ? link('sensors.csv') : null, s.tasks ? link('tasks.csv') : null),
+      h('div', { class: 'pre-actions' }, link('experiment.csv')),
       h('div', { class: 'pathbox' }, h('code', {}, path), h('button', { type: 'button', class: 'sm', onclick: () => navigator.clipboard.writeText(path).then(() => toast('Path copied'), () => toast('Copy failed: select the path and copy it', true)) }, ic('copy'), 'Copy')),
       s.dir ? null : h('p', { class: 'hint' }, 'The data folder is where the server was started (MISTY_UI_DATA_DIR or the project folder).'))));
 }
@@ -1133,7 +1160,7 @@ async function loadRecent() {
   const conds = [...new Set(SS.recent.map(s => s.condition).filter(Boolean))];
   const dl = $('#dl-cond'); if (dl) dl.replaceChildren(...conds.map(c => h('option', { value: c })));
   if (PRE) PRE.recent.replaceChildren(...(SS.recent.length ? SS.recent.slice(0, 6).map(s => h('li', {}, h('b', {}, s.id), h('span', { class: 'mut' }, `${s.condition || 'no condition'} · ${s.ended ? 'ended' : 'not ended'} · ${s.events} events`),
-    ...(s.ended ? [h('button', { type: 'button', class: 'sm', onclick: () => openPast(s) }, 'Overview'), h('a', { href: `/api/study/sessions/${s.id}/events.csv`, download: `${s.id}-events.csv` }, 'events.csv'), h('a', { href: `/api/study/sessions/${s.id}/cues.csv`, download: `${s.id}-cues.csv` }, 'cues.csv')] : []))) : [h('li', { class: 'mut' }, 'No sessions yet.')]));
+    ...(s.ended ? [h('button', { type: 'button', class: 'sm', onclick: () => openPast(s) }, 'Overview'), h('a', { href: `/api/study/sessions/${s.id}/experiment.csv`, download: `${s.id}-experiment.csv` }, 'experiment.csv')] : []))) : [h('li', { class: 'mut' }, 'No sessions yet.')]));
 }
 const pidOk = () => PID_RE.test(PRE.pid.value.trim());
 function itemsView() {

@@ -46,6 +46,14 @@ class CueRunner:
                 self._cancel(self.cur, "stopped")
         return {"ok": True, "cancelled": had}
 
+    def repeat_last_cue(self):
+        with self.lock:
+            self.need()
+            if not self.last or not self.last.get("cue_id"):
+                raise HttpError(409, "no cue has finished in this session")
+            cue_id = self.last["cue_id"]
+        return self.fire(cue_id, "queue", source="repeat_last")
+
     def requeue(self, b):
         with self.lock:
             self.need()
@@ -117,7 +125,7 @@ class CueRunner:
         with self.lock:
             self.ev("cue_end", fire_id=fid, status=status,
                     speech_end="timeout" if "timeout" in ends else "event" if ends else None)
-            self.last = {"fire_id": fid, "name": job["name"], "end": time.monotonic()}
+            self.last = {"fire_id": fid, "cue_id": job["cue_id"], "name": job["name"], "end": time.monotonic()}
             en = job["entry"]
             if en and status in ("interrupted", "stopped") and en["status"] == "fired":
                 en.update(status="pending", due_now=True, interrupted_count=en["interrupted_count"] + 1)

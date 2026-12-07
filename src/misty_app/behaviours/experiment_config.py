@@ -30,17 +30,19 @@ DEFAULTS = {
         "compliment": "I like your {detail}.",
         "ask_foot_button": "Excuse me, {name}. I need some help. Could you press the button on my foot?",
         "ask_head_pat": "Excuse me, {name}. I need your help. Could you follow me back to my work spot and pat my head there?",
+        "repeat_head_pat": "Can you pet my head?",
         "ask_letter": "Excuse me, {name}. Could you tell me the 15th letter of the alphabet?",
         "ask_queen": ("Excuse me, {name}. Could you follow me back to my spot? There is a table with a stack of cards. "
                       "Please find the Queen of hearts for me, because I am the queen of hearts."),
+        "repeat_queen": "Can you find the Queen of hearts for me?",
         "follow_me": "Follow me.",
         "thanks": "Thank you for your help, {name}!",
     },
     "tasks": {
         "foot_button": {"label": "Foot button", "ask": "ask_foot_button", "completion": "bump", "follow_home": False},
-        "head_pat": {"label": "Head pat", "ask": "ask_head_pat", "completion": "head_touch", "follow_home": True},
+        "head_pat": {"label": "Head pat", "ask": "ask_head_pat", "completion": "head_touch", "follow_home": True, "repeat": "repeat_head_pat"},
         "letter": {"label": "Letter", "ask": "ask_letter", "completion": "manual", "follow_home": False},
-        "queen_of_hearts": {"label": "Queen of hearts", "ask": "ask_queen", "completion": "manual", "follow_home": True},
+        "queen_of_hearts": {"label": "Queen of hearts", "ask": "ask_queen", "completion": "manual", "follow_home": True, "repeat": "repeat_queen"},
     },
     # A Williams design: every task appears once in each position and follows every other task once.
     "orders": [
@@ -59,6 +61,7 @@ class Task:
     ask: str            # key of the line she asks with
     completion: str     # "bump", "head_touch" or "manual"
     follow_home: bool   # the participant follows her back to her spot
+    repeat: str | None = None  # optional concise line for the Repeat last action
 
 
 @dataclass(frozen=True)
@@ -123,6 +126,12 @@ def _merged(defaults, overrides):
             merged[key].update(value)
         elif key in merged:
             merged[key] = copy.deepcopy(value)
+    # Keep concise repeat prompts when older task overrides replace the task table.
+    if isinstance(merged.get("tasks"), dict):
+        for task_id, task in merged["tasks"].items():
+            default = defaults["tasks"].get(task_id, {})
+            if isinstance(task, dict) and "repeat" not in task and default.get("repeat"):
+                task["repeat"] = default["repeat"]
     return merged
 
 
@@ -167,10 +176,13 @@ def _problems(raw) -> list[str]:
     if not isinstance(tasks, dict) or not tasks:
         return problems + ["tasks must define at least one task"]
     for task_id, task in tasks.items():
-        if not isinstance(task, dict) or set(task) != {"label", "ask", "completion", "follow_home"}:
-            problems.append(f"tasks.{task_id} needs label, ask, completion and follow_home")
+        required, allowed = {"label", "ask", "completion", "follow_home"}, {"label", "ask", "completion", "follow_home", "repeat"}
+        if not isinstance(task, dict) or not required.issubset(task) or not set(task).issubset(allowed):
+            problems.append(f"tasks.{task_id} needs label, ask, completion and follow_home, with optional repeat")
         elif task["ask"] not in lines:
             problems.append(f"tasks.{task_id}.ask names the line {task['ask']!r}, which does not exist")
+        elif task.get("repeat") is not None and task["repeat"] not in lines:
+            problems.append(f"tasks.{task_id}.repeat names the line {task['repeat']!r}, which does not exist")
         elif task["completion"] not in COMPLETIONS:
             problems.append(f"tasks.{task_id}.completion must be one of {', '.join(COMPLETIONS)}")
 

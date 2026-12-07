@@ -33,7 +33,7 @@ SENSOR_COLS = ("sensor part action start_t_puzzle end_t_puzzle duration_s last_c
 EV_COLS = "seq t_wall t_session t_puzzle type name fire_id code label latency_s text detail extra".split()
 FILE_TYPES = {".json": "application/json", ".csv": "text/csv; charset=utf-8", ".m4a": "audio/mp4", ".mp4": "video/mp4",
               ".wav": "audio/wav", ".webm": "video/webm"}
-SESSION_FILES = re.compile(r"(meta\.json|(events|cues|sensors|tasks)\.csv|audio_levels\.csv|misty_voice\.m4a|misty_clean\.mp4|"
+SESSION_FILES = re.compile(r"(meta\.json|experiment\.csv|misty_voice\.m4a|misty_clean\.mp4|"
                            r"misty(-\d{6})?\.mp4|misty_onboard_\d+\.wav|laptop(-\d+)?\.webm)\Z")
 LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"
 CUE_COLS = ("fire_id cue source entry_id fired_t_puzzle start_t_puzzle end_t_puzzle duration_s end_status speech_end "

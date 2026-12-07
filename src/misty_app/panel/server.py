@@ -245,12 +245,21 @@ class Handler(BaseHTTPRequestHandler):
     def api_post_api_study_milestone(self, q):
         return study.milestone(self.json_body().get("label"))
 
+    def api_post_api_study_puzzle(self, q):
+        return study.puzzle_action(self.json_body().get("action"))
+
     def api_post_api_study_note(self, q):
         return study.note(self.json_body().get("text"))
 
     def api_post_api_study_cue(self, q):
         b = self.json_body()
         return study.fire(b.get("id"), b.get("mode") or "queue")
+
+    def api_post_api_study_cue_repeat(self, q):
+        return study.repeat_last_cue()
+
+    def api_post_api_study_say(self, q):
+        return study.say_text(self.json_body().get("text"))
 
     def api_post_api_study_cue_cancel(self, q):
         return study.cancel_cue()

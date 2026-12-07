@@ -5,8 +5,10 @@ class EventLogger:
         now = at or time.monotonic()
         wall = datetime.now().astimezone() - timedelta(seconds=time.monotonic() - now)
         live = bool(self.sess)
+        puzzle_now = getattr(self, "puzzle_pause_at", None) if getattr(self, "puzzle_paused", False) else now
+        if getattr(self, "puzzle_ended", False): puzzle_now = getattr(self, "puzzle_end_at", now)
         return {"t_wall": wall.isoformat(timespec="milliseconds"), "t_session": round(now - self.m0, 3) if live else None,
-                "t_puzzle": None if not live or self.p0 is None else round(now - self.p0, 3), "type": type_, **kw}
+                "t_puzzle": None if not live or self.p0 is None else round(puzzle_now - self.p0, 3), "type": type_, **kw}
 
     def ev(self, type_, _at=None, **kw):
         with self.lock:
@@ -34,7 +36,6 @@ class EventLogger:
         det = lambda v: v if isinstance(v, str) else json.dumps(v)
         rows = [{**e, "detail": det(e["detail"]) if e.get("detail") is not None else "",
                  "extra": json.dumps({k: v for k, v in e.items() if k not in base}) if set(e) - base else ""} for e in ev]
-        write_csv(d / "events.csv", EV_COLS, rows)
         fires, undone = {}, {e["mark_seq"] for e in ev if e["type"] == "mark_undo"}
         for e in ev:
             f = fires.setdefault(e.get("fire_id"), {}) if e.get("fire_id") else None
@@ -51,9 +52,17 @@ class EventLogger:
             elif e["type"] == "mark" and e["seq"] not in undone:  # last non-undone mark wins
                 f.update(mark_label=e["label"], mark_latency_s=e["latency_s"], mark_during_cue=bool(e.get("during_cue")),
                          marks_count=f.get("marks_count", 0) + 1)
-        write_csv(d / "cues.csv", CUE_COLS, [f for f in fires.values() if "cue" in f])
-        self._export_sensors(d, ev, [f for f in fires.values() if "cue" in f and f.get("start_t_puzzle") is not None])
-        self._export_tasks(d, ev)
+        # Keep raw events and analysis-ready tables together in one typed CSV.
+        rows.extend({"type": "cue_summary", "detail": json.dumps(f)} for f in fires.values() if "cue" in f)
+        cue_rows = [f for f in fires.values() if "cue" in f and f.get("start_t_puzzle") is not None]
+        rows.extend({"type": "sensor_episode", "detail": json.dumps(r)}
+                    for _, r in self._export_sensors(d, ev, cue_rows))
+        rows.extend({"type": "task_summary", "detail": json.dumps(r)}
+                    for r in self._export_tasks(d, ev))
+        write_csv(d / "experiment.csv", EV_COLS, rows)
+        for legacy in ("events.csv", "cues.csv", "sensors.csv", "tasks.csv"):
+            try: (d / legacy).unlink()
+            except FileNotFoundError: pass
         ends =[e["status"] for e in ev if e["type"] == "cue_end"]
         return {"fired": sum(e["type"] == "cue_fire" for e in ev), "done": ends.count("done"),
                 "interrupted": ends.count("interrupted") + ends.count("stopped"),
@@ -94,7 +103,7 @@ class EventLogger:
                 row(e, e)
         for a in opened.values():
             row(a, None)
-        write_csv(d / "sensors.csv", SENSOR_COLS, [r for _, r in sorted(rows, key=lambda x: x[0])])
+        return sorted(rows, key=lambda x: x[0])
 
 
     @staticmethod
@@ -115,7 +124,7 @@ class EventLogger:
                 if e.get(key) is not None:
                     row[column] = e[key]
         if not rows:
-            return
+            return []
         session = next((e for e in ev if e["type"] == "session_start"), {})
         went_paused = [e["t_session"] for e in ev if e["type"] == "exp_state" and e["to"] == "PAUSED"]
         left_paused = [e["t_session"] for e in ev if e["type"] == "exp_state" and e["from"] == "PAUSED"]
@@ -135,4 +144,5 @@ class EventLogger:
                        response_latency_s=active_seconds(asked, answered),
                        completion_time_s=active_seconds(asked, outcome_t) if row.get("outcome") == "success" else None,
                        paused_s=round(paused_between(row.get("triggered_t", 0), row.get("home_t", ev[-1]["t_session"])), 3))
-        write_csv(d / "tasks.csv", TASK_COLS, [rows[position] for position in sorted(rows)])
+        return [{column: ("" if row.get(column) is None else row.get(column, "")) for column in TASK_COLS}
+                for position in sorted(rows) for row in (rows[position],)]

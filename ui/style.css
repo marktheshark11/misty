@@ -262,6 +262,14 @@ dialog { border: 1px solid var(--line2); border-radius: var(--r); background: va
 dialog[open] { animation: pop 200ms var(--ease); display: flex; flex-direction: column; }
 dialog > form { display: flex; flex-direction: column; min-height: 0; max-height: inherit; }
 dialog::backdrop { background: rgb(5 8 10 / .55); }
+.xp-done { width: min(620px, calc(100vw - 32px)); }
+.xp-done-body { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 28px; text-align: center; }
+.xp-done-body h2, .xp-done-body p { margin: 0; }
+.xp-done-body h2 { font-size: clamp(1.5rem, 4vw, 2.2rem); }
+.xp-done-body p { color: var(--mute); font-size: 1.05rem; }
+.xp-done-time { font-size: 1.15rem; }
+.xp-done-actions { display: flex; flex-direction: column; align-items: stretch; gap: 10px; width: min(100%, 380px); padding-top: 6px; }
+.xp-done-stop { min-height: 64px; font-size: 1.2rem; }
 @keyframes pop { from { opacity: 0; transform: scale(.97) translateY(6px); } }
 .dlg-h, .dlg-f { display: flex; align-items: center; gap: 8px; padding: 12px 16px; }
 .dlg-h { border-bottom: 1px solid var(--line); justify-content: space-between; }
@@ -380,6 +388,8 @@ kbd.k { margin: 0; font-size: var(--fs-1); }
 .ms-row button { height: 40px; flex-direction: column; gap: 0; line-height: 1.15; }
 .ms-row button small { font: var(--fs-1) var(--mono); opacity: .85; }
 .note-row { display: flex; gap: 6px; }
+.note-row textarea { flex: 1; min-width: 0; resize: vertical; font: inherit; }
+.puzzle-time { font-size: var(--fs-5); font-weight: 650; margin: 8px 0 12px; }
 .notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-2); color: var(--mute); }
 .notes li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notes .t { font-family: var(--mono); margin-right: 6px; }

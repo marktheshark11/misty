@@ -42,6 +42,7 @@ class LiveExperiment:
         self.snapshot = behaviour.snapshot()
         self.thread = None
         self.starting = False              # the camera stream and sensors are still coming up
+        self.start_requested_at = None
         self.error = None
 
     def open(self):
@@ -77,10 +78,12 @@ class ExperimentRunner:
         if not isinstance(name, str) or not hasattr(ExperimentBehaviour, "_cmd_" + name):
             raise HttpError(400, f"unknown command {name!r}")
         arguments = {key: body[key] for key in COMMANDS_WITH_ARGUMENTS.get(name, ()) if key in body}
+        previous = exp.snapshot.get("state")
         try:
             self._exp_call(exp, lambda behaviour: behaviour.command(name, **arguments))
         except CommandRejected as error:
             raise HttpError(409, str(error), state=exp.snapshot["state"], allowed=exp.snapshot["allowed"])
+        self._sync_puzzle_pause(previous, exp.snapshot.get("state"))
         if name == "start_task_timer":
             self._exp_mark_work_started()
         return {"ok": True, "state": exp.snapshot["state"]}
@@ -99,7 +102,17 @@ class ExperimentRunner:
     def pause_experiment(self):
         """STOP hook."""
         if self.experiment_live():
+            previous = self.exp.snapshot.get("state")
             self._exp_call(self.exp, lambda behaviour: behaviour.pause("STOP pressed"))
+            self._sync_puzzle_pause(previous, self.exp.snapshot.get("state"))
+
+    def _sync_puzzle_pause(self, previous, current):
+        if previous != State.PAUSED.value and current == State.PAUSED.value:
+            if not self.puzzle_paused and not self.puzzle_ended:
+                self.puzzle_action("pause")
+        elif previous == State.PAUSED.value and current != State.PAUSED.value:
+            if self.puzzle_paused and not self.puzzle_ended:
+                self.puzzle_action("resume")
 
     def experiment_config_report(self):
         """The resolved settings and what is wrong with them, for the Setup editor."""
@@ -185,11 +198,15 @@ class ExperimentRunner:
         return LiveExperiment(robot, perceptor, behaviour)
 
     def _exp_start(self, exp):
+        if self.running():
+            raise HttpError(409, f"{self.running()} is running; stop it first")
         with exp.lock:
             if exp.thread:
                 raise HttpError(409, "the experiment has already been started")
-        if self.running():
-            raise HttpError(409, f"{self.running()} is running; stop it first")
+            exp.start_requested_at = time.monotonic()
+            exp.behaviour.approach_delay.start(120)
+            exp.snapshot = exp.behaviour.snapshot()
+        self.start_puzzle()
         self._exp_launch(exp, first_command="start")
         return {"ok": True, "state": exp.snapshot["state"]}
 
@@ -215,7 +232,8 @@ class ExperimentRunner:
         exp.starting = False
         behaviour = exp.behaviour
         if first_command and behaviour.state is State.READY:
-            self._exp_call(exp, lambda b: b.command(first_command))
+            delay_s = max(0.0, 120.0 - (time.monotonic() - exp.start_requested_at)) if first_command == "start" else None
+            self._exp_call(exp, lambda b: b.command(first_command, **({"delay_s": delay_s} if delay_s is not None else {})))
         while behaviour.state is not State.ENDED:
             self._exp_tick(exp)
             time.sleep(TICK_S)
@@ -224,6 +242,7 @@ class ExperimentRunner:
     def _exp_tick(self, exp):
         with exp.lock:
             behaviour = exp.behaviour
+            previous = behaviour.state.value
             try:
                 while not exp.inbox.empty():
                     kind, *details = exp.inbox.get()
@@ -236,14 +255,18 @@ class ExperimentRunner:
                 self.plog(f"[experiment] {type(error).__name__}: {error}")
                 behaviour.pause(f"internal error: {error}")
             exp.snapshot = behaviour.snapshot()
+            current = behaviour.state.value
+        self._sync_puzzle_pause(previous, current)
 
-    @staticmethod
-    def _exp_call(exp, action):
+    def _exp_call(self, exp, action):
         with exp.lock:
+            previous = exp.behaviour.state.value
             try:
                 action(exp.behaviour)
             finally:
                 exp.snapshot = exp.behaviour.snapshot()
+            current = exp.behaviour.state.value
+        self._sync_puzzle_pause(previous, current)
 
     def _exp_note_motion(self, driving, linear=0.0):
         """Arm bump safety while she drives, and front-obstacle safety only while she drives forward."""
