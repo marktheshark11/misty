@@ -136,8 +136,11 @@ class SensorMonitor:
 
     def _safety(self, reason, detail):
         with self.lock:
-            armed = self.sess and time.monotonic() - self.last_drive < 1.5
-            self.last_drive = -1e9
+            now = time.monotonic()
+            last = self.last_forward_drive if reason == "tof" else self.last_drive
+            armed = self.sess and now - last < 1.5
+            if armed:
+                self.last_drive = self.last_forward_drive = -1e9
         if armed:
             self.post("drive/stop")
             self._exp_post("pause", "safety: bump" if reason == "bump" else "safety: front obstacle")

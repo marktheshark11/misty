@@ -20,6 +20,7 @@ class MistyRobot:
         self.camera = Camera(self.client)
         self.sensors = Sensors(self.events)
         self.odometry = Odometry(self.events)
+        self.base.on_drive = self.odometry.note_drive
 
     def reset_posture(self):
         best_effort("center head", self.head.center)

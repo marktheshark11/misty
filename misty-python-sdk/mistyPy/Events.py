@@ -101,7 +101,8 @@ class Event:
                                          on_open=self.on_open)
         self.ws.run_forever(ping_timeout=10)
 
-    def on_message(self, message):
+    def on_message(self, *args):
+        message = args[-1]
         # The first message is the successful subscription message
         if self.initial_flag:
             self.initial_flag = False
@@ -113,23 +114,25 @@ class Event:
             if not self.keep_alive:
                 self.unsubscribe()
 
-    def on_error(self, error):
-        print(error)
+    def on_error(self, *args):
+        if args:
+            print(args[-1])
 
-    def on_close(self):
+    def on_close(self, *args):
         self.is_active = False
 
-    def on_open(self):
+    def on_open(self, *args):
 
-        def run(*args):
-            self.ws.send(str(self.get_subscribe_message()))
+        def run(*_):
+            self.ws.send(json.dumps(self.get_subscribe_message()))
 
         thread.start_new_thread(run, ())
         self.is_active = True
 
     def unsubscribe(self):
-        self.ws.send(str(self.get_unsubscribe_message()))
-        self.ws.close()
+        if self.ws is not None:
+            self.ws.send(json.dumps(self.get_unsubscribe_message()))
+            self.ws.close()
         self.is_active = False
 
     def get_subscribe_message(self):

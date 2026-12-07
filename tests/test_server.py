@@ -48,7 +48,7 @@ def main():
     fp, sp = free_port(), free_port()
     env = dict(os.environ, MISTY_IP=f"127.0.0.1:{fp}", MISTY_UI_DATA_DIR=tmp.name, MISTY_UI_TEST_BEHAVIOUR=script,
                MISTY_EXPERIMENT_PERCEPTOR="onboard", OLLAMA_HOST="http://127.0.0.1:1")  # no camera stream or vision model here
-    HAVE_REC = os.path.exists(os.path.join(HERE, "src", "misty_app", "study", "recorder.py"))
+    HAVE_REC = os.path.exists(os.path.join(HERE, "src", "misty_app", "study", "recorder.py")) and bool(shutil.which("ffmpeg"))
     if HAVE_REC:  # short generated clip for the recorder to "record" instead of Misty's camera
         import av
         import numpy as np
@@ -524,7 +524,12 @@ def main():
         assert cmd("start").status_code == 200
         wait_for(in_state("AWAITING_NAME"), 30, "Misty asked for the name")
         assert manual_drive().status_code == 409  # locked while she acts
+        requests.post(fake + "/api/debug/tof", json={"distance": 0.2})  # participant right in front as she turns 180 deg to leave
         assert cmd("confirm_name", name="Alex", compliment="blue shirt").status_code == 200
+        wait_for(in_state("RETURNING"), 10, "turning around to go home")
+        time.sleep(0.35)  # still turning in place while front ToF reports 0.2 m
+        assert exp()["state"] == "RETURNING", exp()
+        requests.post(fake + "/api/debug/tof", json={"distance": 1.0})  # clear floor once she faces away
         wait_for(in_state("IDLE"), 30, "home after the greeting")
         assert math.hypot(home()["x"], home()["y"]) < 0.15, home()
         assert exp()["timer"] is None and study()["session"]["participant_name"] == "Alex"

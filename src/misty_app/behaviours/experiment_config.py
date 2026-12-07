@@ -24,7 +24,7 @@ DEFAULTS = {
         "sleeping_eyes": "e_Sleeping.jpg",
         "sound_volume": 20,
     },
-    "nav": {"drive_speed": 20, "turn_speed": 20, "lead_speed_scale": 0.6, "turn_sign": 1},
+    "nav": {"drive_speed": 28, "turn_speed": 28, "lead_speed_scale": 0.75, "turn_sign": 1, "reverse": True},
     "lines": {
         "greeting_a": "Hi! I'm Misty, nice to meet you. I will be over in the corner doing my own tasks while you work.",
         "greeting_b_open": "Hi! I'm Misty. What's your name?",
@@ -134,6 +134,9 @@ def _problems(raw) -> list[str]:
             if key == "turn_sign":
                 if value not in (1, -1):
                     problems.append("nav.turn_sign must be 1 or -1")
+            elif key == "reverse":
+                if not isinstance(value, bool):
+                    problems.append("nav.reverse must be true or false")
             elif not is_number(value) or value <= 0:
                 problems.append(f"{section}.{key} must be a positive number")
         for key in set(raw[section]) - set(DEFAULTS[section]):

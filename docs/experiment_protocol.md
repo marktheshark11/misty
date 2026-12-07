@@ -30,10 +30,19 @@ These have not been checked on the real robot yet. Do them in this order.
    her 1 m forward and turn her 90° left with the Setup joystick, and compare. This
    confirms the sensor fields, the encoder unit and the turn direction that the way home
    depends on.
-2. **Way home.** Start an experiment session with rehearsal timings (Setup → Experiment →
-   Rehearsal) and watch three round trips. She should end within about 10 cm of her tape
-   marks. If she turns away from where she should go, set `nav.turn_sign` to `-1` in
-   `var/ui_config.json` under `experiment`.
+2. **Face approach and way home.** With the odometry check passing and a clear floor
+   between Misty and the participant, run `python scripts/check_return.py --preview`.
+   Put Misty on her tape marks, face her toward a person at least 3 m away, and type
+   `GO` when prompted. The script uses the PC face tracker and experiment approach
+   controller to drive up to the face, then uses the experiment's home navigator to
+   retrace the route. Measure her offset from the tape marks and check that she faces the
+   original direction. If that works, start an experiment session with rehearsal timings
+   (Setup → Experiment → Rehearsal) and watch three round trips. She should end within
+   about 10 cm of her tape marks. If she turns away from where she should go, set
+   `nav.turn_sign` to `-1` in `var/ui_config.json` under `experiment`.
+   To test backing along the route without the 180° turn, add `--reverse-return`; leave
+   the full path behind Misty clear. This is a test option and does not change the
+   experiment's default return behavior.
 3. **Idle animations.** `python scripts/run_idle.py working` and `... sleeping`. Pick the
    sounds and eye images in Setup → Experiment; pre-flight tells you if a file name is
    not on the robot.

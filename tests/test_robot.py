@@ -46,4 +46,22 @@ class TestRobotBoundaries(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][0], ("cameras/rgb",))
 
+    def test_sdk_event_callbacks_accept_old_and_new_websocket_client_signatures(self):
+        import json
+        from mistyPy.Events import Event
+        received, sent = [], []
+        ev = Event.__new__(Event)
+        ev.event_type, ev.condition, ev.debounce = "IMU", None, 100
+        ev.initial_flag, ev.keep_alive, ev.is_active = True, True, True
+        ev.callback_function = received.append
+        ev.ws = SimpleNamespace(send=sent.append, close=lambda: None)
+
+        ev.on_message("ws", json.dumps({"eventName": "1", "message": "registered"}))
+        self.assertFalse(ev.initial_flag)
+        ev.on_message("ws", json.dumps({"eventName": "1", "message": {"yaw": 42}}))
+        ev.on_message(json.dumps({"eventName": "1", "message": {"yaw": 43}}))
+        self.assertEqual([m["message"]["yaw"] for m in received], [42, 43])
+        ev.on_close("ws", 1000, "bye")
+        self.assertFalse(ev.is_active)
+
 if __name__ == "__main__": unittest.main()

@@ -496,6 +496,9 @@ class ExperimentBehaviour:
         return format_say(text, self.name, self.personal)
 
     def _log_task(self, phase, **extra):
+        if hasattr(self.robot, "odometry"):
+            p = self.robot.odometry.pose()
+            extra.setdefault("pose", [round(p.x, 3), round(p.y, 3), round(p.heading, 1)])
         if self._trip == "greeting":
             self.log("exp_task", task="greeting", position=0, phase=phase, **extra)
         elif self._trip == "task":

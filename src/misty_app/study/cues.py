@@ -141,7 +141,10 @@ class CueRunner:
                 ms = max(0, int(s.get("ms") or 0))
                 path, body = "drive/time", self.cap_drive({"LinearVelocity": s.get("linear") or 0,
                                                            "AngularVelocity": s.get("angular") or 0, "TimeMs": ms})
-                self.last_drive = time.monotonic()
+                now = time.monotonic()
+                self.last_drive = now
+                if (body.get("LinearVelocity") or 0) > 0:
+                    self.last_forward_drive = now
                 r = self.post(path, body)
                 cancel.wait(ms / 1000)
                 return r == "ok", None if r == "ok" else r, None, None
@@ -204,8 +207,13 @@ class CueRunner:
         if path == "audio/volume" and is_num(d.get("Volume")):
             self.volume = d["Volume"]
         if self.sess and path in ("drive", "drive/time"):
-            self.last_drive = time.monotonic()
-            return json.dumps(self.cap_drive(d)).encode()
+            capped = self.cap_drive(d)
+            now = time.monotonic()
+            self.last_drive = now
+            linear = pick(capped, "LinearVelocity")
+            if not is_num(linear) or linear > 0:
+                self.last_forward_drive = now
+            return json.dumps(capped).encode()
         return data
 
     def mark(self, code):

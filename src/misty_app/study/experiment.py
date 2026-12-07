@@ -173,7 +173,7 @@ class ExperimentRunner:
     def _exp_build(self, config) -> LiveExperiment:
         session = self.sess
         robot = MistyRobot(self.ip)
-        robot.base.on_motion = self._exp_note_motion
+        robot.base.on_motion = lambda driving, base=robot.base: self._exp_note_motion(driving, base.linear)
         knobs = load_knobs(self.data)
         perceptor = _make_perceptor(robot, self.ip, knobs)
         navigator = HomeNavigator(robot.base, robot.odometry, config.nav)
@@ -206,6 +206,12 @@ class ExperimentRunner:
             exp.error, exp.starting, exp.thread = f"could not start: {error}", False, None
             self.ev("exp_error", detail=str(error))
             return
+        deadline = time.monotonic() + 3.0
+        while exp.robot.odometry.age() > 1.0 and time.monotonic() < deadline:
+            if exp.behaviour.state is State.ENDED:
+                exp.close()
+                return
+            time.sleep(0.05)
         exp.starting = False
         behaviour = exp.behaviour
         if first_command and behaviour.state is State.READY:
@@ -239,9 +245,11 @@ class ExperimentRunner:
             finally:
                 exp.snapshot = exp.behaviour.snapshot()
 
-    def _exp_note_motion(self, driving):
-        """Arm the session's bump and obstacle safety stop while she drives, and disarm it once she has stopped."""
-        self.last_drive = time.monotonic() if driving else -1e9
+    def _exp_note_motion(self, driving, linear=0.0):
+        """Arm bump safety while she drives, and front-obstacle safety only while she drives forward."""
+        now = time.monotonic()
+        self.last_drive = now if driving else -1e9
+        self.last_forward_drive = now if (driving and linear > 0) else -1e9
 
     def _exp_store_name(self, name):
         with self.lock:

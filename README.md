@@ -133,7 +133,7 @@ The between-subjects experiment (condition A: non-personalised, condition B: per
 - Wording, timings and idle assets are edited under Setup → Experiment and stored in `var/ui_config.json` under `experiment`. Tasks and the four preset orders are edited in that file directly.
 - An experiment session does not record Misty's camera: face tracking uses the stream. Laptop recording works as usual.
 - Each session also writes `tasks.csv`, one row per task with outcome and latencies.
-- `scripts/check_odometry.py` checks the sensors the way home relies on; `scripts/run_idle.py working|sleeping` plays an idle animation by itself.
+- `scripts/check_odometry.py` checks the sensors the way home relies on; `scripts/check_return.py --preview` approaches a face using PC tracking and tests the return route (`--reverse-return` tests backing up); `scripts/run_idle.py working|sleeping` plays an idle animation by itself.
 - `MISTY_EXPERIMENT_PERCEPTOR=onboard` makes the experiment use Misty's own face detection instead of the PC face tracker, for rehearsals with `tests/fake_misty.py`.
 
 ## Project files

@@ -18,7 +18,7 @@ class Study(EventLogger, TimelineState, CueRunner, SensorMonitor, Preflight, Onb
         self.q, self.held, self.waiters = collections.deque(), [], {}
         self.recent = collections.deque(maxlen=40)
         self.seq = self.fire_n = self.lseq = self.lbytes = 0
-        self.last_drive = self.last_sensor = -1e9
+        self.last_drive = self.last_forward_drive = self.last_sensor = -1e9
         self.volume = self.lfile = self.lrec = None
         self.connected = False
         self.ring = collections.deque(maxlen=200)  # sensor events, kept even outside a session
