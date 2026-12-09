@@ -38,7 +38,7 @@ SESSION_FILES = re.compile(r"(meta\.json|experiment\.csv|misty_voice\.m4a|misty_
 LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"
 CUE_COLS = ("fire_id cue source entry_id fired_t_puzzle start_t_puzzle end_t_puzzle duration_s end_status speech_end "
             "mark_label mark_latency_s mark_during_cue marks_count").split()
-TASK_COLS = ("participant condition idle_variant order position task triggered_by triggered_t arrived_t arrival_mode ask_end_t "
+TASK_COLS = ("participant condition name_refused idle_variant order position task triggered_by triggered_t arrived_t arrival_mode ask_end_t "
              "started_t outcome_t outcome completion_source home_t response_latency_s completion_time_s paused_s").split()
 TASK_PHASE_COLS = {"triggered": "triggered_t", "arrived": "arrived_t", "ask_end": "ask_end_t", "started": "started_t",
                    "outcome": "outcome_t", "home": "home_t"}

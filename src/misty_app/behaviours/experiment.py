@@ -114,6 +114,8 @@ class ExperimentBehaviour:
         self.robot, self.approach, self.navigator = robot, approach, navigator
         self.perceptor, self.vision, self.config = perceptor, vision, config
         self.order, self.personal, self.idle_variant = list(order), personal, idle_variant
+        self.condition = "B" if personal else "A"   # as assigned: stays B when the participant gives no name
+        self.name_refused = False
         self.log = log or (lambda type_, **fields: None)
         self.on_name = on_name or (lambda name: None)
         self.idle = IdleAnimator(robot, idle_variant, config.idle, seed)
@@ -177,6 +179,8 @@ class ExperimentBehaviour:
             commands.append("say_again")
         if not self.at_home and (state in NUDGE_STATES or (state is State.PAUSED and self._paused_from)):
             commands.append("go_home")
+        if state is State.AWAITING_NAME:
+            commands.append("no_name")
         if state is State.PAUSED:
             paused_state = self._paused_from[0] if self._paused_from else None
             if paused_state:
@@ -234,9 +238,11 @@ class ExperimentBehaviour:
         self._enter(State.ENDED, reason="end")
         self.log("exp_end", outcomes=self.outcomes)
 
-    def restore(self, *, name, outcomes, timer_started, interrupted):
+    def restore(self, *, name, outcomes, timer_started, interrupted, refused=False):
         """Continue a session after the panel restarted. Home is unknown until the researcher sets it."""
         self.name, self.outcomes, self.timer_started = name, list(outcomes), timer_started
+        if refused:
+            self._drop_personalisation()
         if interrupted is not None:  # the task that was running when the panel went down
             self.outcomes[interrupted] = "aborted"
             self.log("exp_task", task=self.order[interrupted], position=interrupted + 1, phase="outcome", outcome="aborted")
@@ -254,8 +260,9 @@ class ExperimentBehaviour:
         return {
             "state": self.state.value,
             "paused": self.pause_reason if self.state is State.PAUSED else None,
-            "condition": "B" if self.personal else "A",
+            "condition": self.condition,
             "personal": self.personal,
+            "name_refused": self.name_refused,
             "participant_name": self.name,
             "compliment": self.compliment,
             "compliment_suggestion": self.compliment_suggestion,
@@ -316,6 +323,17 @@ class ExperimentBehaviour:
         self.log("exp_name", name=self.name, compliment=self.compliment, suggested=self.compliment_suggestion)
         lines = ["greeting_b_ack"] + (["compliment"] if self.compliment else [])
         self._speak(State.GREETING, lines, then=self._go_home)
+
+    def _cmd_no_name(self):
+        """The participant would not say their name: carry on as the non-personalised version, with the condition still B."""
+        self._drop_personalisation()
+        self.on_name("")
+        self.log("exp_name", name="", compliment="", refused=True)
+        self._speak(State.GREETING, ["greeting_b_ack"], then=self._go_home)
+
+    def _drop_personalisation(self):
+        self.personal, self.name_refused = False, True
+        self.name = self.compliment = ""
 
     def _cmd_start_task_timer(self):
         self.timer_started = True
@@ -596,15 +614,16 @@ class ExperimentBehaviour:
 
 def progress_from_events(events, task_count):
     """Read back from a session's event log how far its experiment got, as the arguments for `restore()`."""
-    name, timer_started, interrupted, outcomes = "", False, None, [None] * task_count
+    name, timer_started, interrupted, outcomes, refused = "", False, None, [None] * task_count, False
     for event in events:
         kind, position = event.get("type"), event.get("position", 0) - 1
         if kind == "exp_name":
             name = event.get("name", "")
+            refused = refused or bool(event.get("refused"))
         elif kind == "exp_cmd" and event.get("accepted") and event.get("command") in ("start_task_timer", "trigger_now"):
             timer_started = True
         elif kind == "exp_task" and position >= 0 and event.get("phase") == "triggered":
             interrupted = position
         elif kind == "exp_task" and position >= 0 and event.get("phase") == "outcome":
             outcomes[position], interrupted = event.get("outcome"), None
-    return {"name": name, "outcomes": outcomes, "timer_started": timer_started, "interrupted": interrupted}
+    return {"name": name, "outcomes": outcomes, "timer_started": timer_started, "interrupted": interrupted, "refused": refused}

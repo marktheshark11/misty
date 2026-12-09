@@ -386,6 +386,63 @@ class NudgeAndGoHomeTest(unittest.TestCase):
             s.b.command("go_home")
 
 
+class NoNameGivenTest(unittest.TestCase):
+    """A participant who will not say their name: she carries on non-personalised, and the condition stays B."""
+
+    def test_no_name_greets_without_name_or_compliment_and_stays_b(self):
+        s = Session(personal=True)
+        self.addCleanup(s.tearDown)
+        s.b.command("start")
+        s.b.command("start_now")
+        s.arrive(State.AWAITING_NAME)
+        self.assertIn("no_name", s.b.allowed())
+        s.b.command("no_name")
+        s.run_until(State.RETURNING)
+        self.assertEqual(s.voice.said[1:], ["Nice to meet you. I will be over in the corner doing my own tasks while you work."])
+        snap = s.b.snapshot()
+        self.assertEqual((snap["condition"], snap["name_refused"], snap["personal"]), ("B", True, False))
+        self.assertNotIn("confirm_name", s.b.allowed())
+        self.assertNotIn("no_name", s.b.allowed())
+
+    def test_later_lines_have_no_name(self):
+        s = Session(personal=True)
+        self.addCleanup(s.tearDown)
+        s.b.command("start")
+        s.b.command("start_now")
+        s.arrive(State.AWAITING_NAME)
+        s.b.command("no_name")
+        s.run_until(State.RETURNING)
+        s.come_home()
+        s.b.command("trigger_now")
+        s.arrive(State.TASK_ACTIVE)
+        s.b.command("task_success")
+        s.run_until(State.RETURNING)
+        self.assertIn("Thank you for your help!", s.voice.said)
+        self.assertTrue(all("{name}" not in line and "Alex" not in line for line in s.voice.said))
+
+    def test_the_refusal_survives_a_restart(self):
+        events = [{"type": "exp_name", "name": "", "compliment": "", "refused": True}]
+        progress = progress_from_events(events, 4)
+        self.assertTrue(progress["refused"])
+        s = Session(personal=True)
+        self.addCleanup(s.tearDown)
+        s.b.restore(**progress)
+        self.assertEqual((s.b.snapshot()["condition"], s.b.personal, s.b.name_refused), ("B", False, True))
+
+
+class ApproachDistanceSettingTest(unittest.TestCase):
+    def test_defaults_and_overrides(self):
+        config, problems = load_experiment_config()
+        self.assertEqual((config.stop_distance_m, config.backup_distance_m, problems), (0.8, 0.5, []))
+        config, problems = load_experiment_config({"approach": {"stop_distance_m": 1.0}})
+        self.assertEqual((config.stop_distance_m, config.backup_distance_m, problems), (1.0, 0.5, []))
+
+    def test_backing_off_must_start_closer_than_the_stop_distance(self):
+        _, problems = load_experiment_config({"approach": {"backup_distance_m": 0.9}})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("backup_distance_m", problems[0])
+
+
 class ManualDriveWhilePausedTest(unittest.TestCase):
     """Joystick drive during a pause must reach odometry and the breadcrumb trail, and only during a pause."""
 

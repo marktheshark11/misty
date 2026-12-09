@@ -16,7 +16,7 @@ const XP_KEYS = { t: 'start_task_timer', y: 'task_success', x: 'task_reject' };
 // [command, label, hotkey]: every researcher command the live card can show.
 const XP_COMMANDS = [['start', 'Start experiment'], ['start_task_timer', 'Start task timer', 't'],
   ['task_success', 'Task successful', 'y'], ['task_reject', 'Reject', 'x'], ['resume', 'Resume'], ['mark_arrived', 'Mark arrived'],
-  ['set_home_here', 'Set home here'], ['go_home', 'Go home now'], ['trigger_now', 'Next interaction now'], ['start_now', 'Start now']];
+  ['set_home_here', 'Set home here'], ['go_home', 'Go home now'], ['no_name', 'No name given'], ['trigger_now', 'Next interaction now'], ['start_now', 'Start now']];
 const taskLabel = id => (XP.settings && XP.settings.config.tasks[id] ? XP.settings.config.tasks[id].label : id);
 const group = (label, ...kids) => h('div', { class: 'fld' }, h('span', {}, label), ...kids);
 
@@ -102,6 +102,7 @@ function buildExperimentCard() {
     const b = h('button', { type: 'button', onclick: async () => {
       if (command === 'trigger_now') return triggerNow();
       if (command === 'go_home') return goHome();
+      if (command === 'no_name') return noName();
       if (command === 'start' && XL.draft && (await saveName()) === null) return; // typed but not saved: save it first
       experimentCommand(command);
     } }, label, key ? h('kbd', { class: 'k' }, key.toUpperCase()) : null);
@@ -114,6 +115,10 @@ function buildExperimentCard() {
     XL.triggered = true; renderExperimentCard(); // one click only: stays off until she leaves IDLE
     const sure = await ask({ title: 'Start the next interaction now?', body: 'This skips the rest of the interval. It is written to the log as a manual trigger.', ok: 'Start now' });
     if (!sure || (await experimentCommand('trigger_now')) === null) { XL.triggered = false; renderExperimentCard(); }
+  };
+  const noName = async () => {
+    const sure = await ask({ title: 'Continue without a name?', body: 'Misty answers without a name or compliment and stays non-personalised for the rest of the session. The condition stays B; the refusal is logged.', ok: 'No name given' });
+    if (sure) { XL.editName = false; XL.draft = false; experimentCommand('no_name'); }
   };
   const goHome = async () => {
     const sure = await ask({ title: 'Send Misty home now?', body: 'She stops what she is doing and drives back to her spot. An unfinished task is logged as aborted.', ok: 'Go home' });
@@ -128,7 +133,7 @@ function buildExperimentCard() {
   XL.compliment = h('input', { type: 'text', maxlength: 60, autocomplete: 'off', placeholder: 'Compliment, e.g. blue shirt', 'aria-label': 'What Misty compliments' });
   XL.confirm = h('button', { type: 'submit', class: 'primary' }, 'Confirm');
   XL.preview = h('p', { class: 'hint' });
-  XL.nameForm = h('form', { class: 'xp-name', hidden: true }, h('div', { class: 'row' }, XL.name, XL.compliment, XL.confirm), XL.preview);
+  XL.nameForm = h('form', { class: 'xp-name', hidden: true }, h('div', { class: 'row' }, XL.name, XL.compliment, XL.confirm, XL.buttons.no_name), XL.preview);
   const saveName = () => {
     XL.editName = false; XL.draft = false;
     return experimentCommand('confirm_name', { name: XL.name.value.trim(), ...(XL.compliment.hidden ? {} : { compliment: XL.compliment.value.trim() }) });
@@ -177,6 +182,10 @@ function nextStep(x, allowed) {
 
 // [headline, detail] for the state the experiment is in.
 function describeExperiment(x) {
+  const [title, detail] = describeState(x);
+  return [title, x.name_refused && x.state !== 'ENDED' ? [detail, 'No name given · non-personalised'].filter(Boolean).join(' · ') : detail];
+}
+function describeState(x) {
   const task = x.tasks[x.task_index], left = !!task;
   const which = task ? `Task ${x.task_index + 1} of ${x.tasks.length} · ${task.label}` : '';
   switch (x.state) {
@@ -256,6 +265,7 @@ function renderExperimentCard() {
   const asking = x.state === 'AWAITING_NAME';
   XL.nameForm.hidden = !(asking || (allowed.has('confirm_name') && (XL.editName || x.state === 'READY')));
   XL.nameForm.dataset.asking = asking ? 1 : 0;
+  XL.buttons.no_name.hidden = !allowed.has('no_name');
   if (XL.nameForm.hidden) XL.draft = false;
   const before = x.state === 'READY';
   XL.compliment.hidden = !(asking || before);
@@ -324,6 +334,7 @@ const XE_LINES = [
 const XE_NUMBERS = [
   ['timings', 'task_interval_s', 'Interval between tasks (s)'], ['timings', 'response_window_s', 'Response window (s)'],
   ['timings', 'find_timeout_s', 'Give up finding the participant after (s)'],
+  ['approach', 'stop_distance_m', 'Stop this far from the face (m)'], ['approach', 'backup_distance_m', 'Back off if closer than (m)'],
   ['nav', 'drive_speed', 'Drive speed home (%)'], ['nav', 'turn_speed', 'Turn speed (%)'], ['nav', 'lead_speed_scale', 'Speed when leading (× drive speed)'],
   ['idle', 'sound_volume', 'Idle sound volume'],
 ];

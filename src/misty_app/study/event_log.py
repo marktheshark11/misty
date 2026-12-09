@@ -140,6 +140,7 @@ class EventLogger:
             asked, outcome_t = row.get("ask_end_t"), row.get("outcome_t")
             answered = row.get("started_t", outcome_t)
             row.update(participant=session.get("participant"), condition=session.get("condition"),
+                       name_refused=int(any(e["type"] == "exp_name" and e.get("refused") for e in ev)),
                        idle_variant=session.get("idle_variant"), order="-".join(session.get("task_order") or []),
                        response_latency_s=active_seconds(asked, answered),
                        completion_time_s=active_seconds(asked, outcome_t) if row.get("outcome") == "success" else None,

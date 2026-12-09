@@ -8,6 +8,7 @@ Locking: a `LiveExperiment.lock` guards the state machine. It may be held while 
 `Study.lock` (logging), never the other way round. Other threads therefore reach the
 state machine through the inbox or the published snapshot.
 """
+import dataclasses
 import json
 import os
 import queue
@@ -208,7 +209,10 @@ class ExperimentRunner:
         knobs = load_knobs(self.data)
         perceptor = _make_perceptor(robot, self.ip, knobs)
         navigator = HomeNavigator(robot.base, robot.odometry, config.nav)
-        approach = ParticipantApproach(robot, perceptor, navigator, knobs, config.find_timeout_s)
+        # The experiment stops closer than the shared knobs say; only the approach gets the narrower band.
+        band = dataclasses.replace(knobs, STOP_DISTANCE=config.stop_distance_m, BACKUP_DISTANCE=config.backup_distance_m,
+                                   SLOW_DISTANCE=max(knobs.SLOW_DISTANCE, config.stop_distance_m + 0.3))
+        approach = ParticipantApproach(robot, perceptor, navigator, band, config.find_timeout_s)
         behaviour = ExperimentBehaviour(
             robot, approach, navigator, perceptor, vision_llm, config,
             order=session["task_order"], personal=session["personal"], idle_variant=session["idle_variant"],

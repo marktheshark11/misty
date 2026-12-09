@@ -22,6 +22,8 @@ DEFAULTS = {
         "sleeping_eyes": "e_Sleeping.jpg",
         "sound_volume": 20,
     },
+    # How close she stops, measured camera to face (mostly height for a seated person). Only the experiment uses these.
+    "approach": {"stop_distance_m": 0.8, "backup_distance_m": 0.5},
     "nav": {"drive_speed": 28, "turn_speed": 28, "lead_speed_scale": 0.75, "turn_sign": 1, "reverse": True},
     "lines": {
         "greeting_a": "Hi! I'm Misty, nice to meet you. I will be over in the corner doing my own tasks while you work.",
@@ -69,6 +71,8 @@ class ExperimentConfig:
     task_interval_s: float
     response_window_s: float
     find_timeout_s: float
+    stop_distance_m: float
+    backup_distance_m: float
     greeting_wave: bool
     off_duty_eyes: str
     default_idle_variant: str
@@ -97,6 +101,7 @@ def load_experiment_config(overrides=None) -> tuple[ExperimentConfig, list[str]]
     idle = dict(raw["idle"])
     config = ExperimentConfig(
         **raw["timings"],
+        **raw["approach"],
         greeting_wave=bool(raw["greeting_wave"]),
         off_duty_eyes=raw["off_duty_eyes"],
         default_idle_variant="sleeping",
@@ -122,7 +127,7 @@ def _merged(defaults, overrides):
     """Defaults with overrides applied; sections are merged one level deep, except `tasks` and `orders`."""
     merged = copy.deepcopy(defaults)
     for key, value in overrides.items():
-        if key in ("timings", "idle", "nav", "lines") and isinstance(value, dict):
+        if key in ("timings", "idle", "nav", "approach", "lines") and isinstance(value, dict):
             merged[key].update(value)
         elif key in merged:
             merged[key] = copy.deepcopy(value)
@@ -140,7 +145,7 @@ def _problems(raw) -> list[str]:
     is_number = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool)
     is_text = lambda value: isinstance(value, str)
 
-    for section in ("timings", "nav"):
+    for section in ("timings", "approach", "nav"):
         for key in DEFAULTS[section]:
             value = raw[section].get(key)
             if key == "turn_sign":
@@ -153,6 +158,11 @@ def _problems(raw) -> list[str]:
                 problems.append(f"{section}.{key} must be a positive number")
         for key in set(raw[section]) - set(DEFAULTS[section]):
             problems.append(f"{section}.{key} is not a known setting")
+
+    approach = raw["approach"]
+    if all(map(is_number, (approach.get("stop_distance_m"), approach.get("backup_distance_m")))) \
+            and approach["backup_distance_m"] >= approach["stop_distance_m"]:
+        problems.append("approach.backup_distance_m must be less than approach.stop_distance_m")
 
     idle = raw["idle"]
     for key in ("sleeping_sounds",):
