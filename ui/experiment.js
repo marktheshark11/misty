@@ -16,7 +16,7 @@ const XP_KEYS = { t: 'start_task_timer', y: 'task_success', x: 'task_reject' };
 // [command, label, hotkey]: every researcher command the live card can show.
 const XP_COMMANDS = [['start', 'Start experiment'], ['start_task_timer', 'Start task timer', 't'],
   ['task_success', 'Task successful', 'y'], ['task_reject', 'Reject', 'x'], ['resume', 'Resume'], ['mark_arrived', 'Mark arrived'],
-  ['set_home_here', 'Set home here'], ['trigger_now', 'Next interaction now'], ['start_now', 'Start now']];
+  ['set_home_here', 'Set home here'], ['go_home', 'Go home now'], ['trigger_now', 'Next interaction now'], ['start_now', 'Start now']];
 const taskLabel = id => (XP.settings && XP.settings.config.tasks[id] ? XP.settings.config.tasks[id].label : id);
 const group = (label, ...kids) => h('div', { class: 'fld' }, h('span', {}, label), ...kids);
 
@@ -101,6 +101,7 @@ function buildExperimentCard() {
   const button = (command, label, key) => {
     const b = h('button', { type: 'button', onclick: async () => {
       if (command === 'trigger_now') return triggerNow();
+      if (command === 'go_home') return goHome();
       if (command === 'start' && XL.draft && (await saveName()) === null) return; // typed but not saved: save it first
       experimentCommand(command);
     } }, label, key ? h('kbd', { class: 'k' }, key.toUpperCase()) : null);
@@ -113,6 +114,10 @@ function buildExperimentCard() {
     XL.triggered = true; renderExperimentCard(); // one click only: stays off until she leaves IDLE
     const sure = await ask({ title: 'Start the next interaction now?', body: 'This skips the rest of the interval. It is written to the log as a manual trigger.', ok: 'Start now' });
     if (!sure || (await experimentCommand('trigger_now')) === null) { XL.triggered = false; renderExperimentCard(); }
+  };
+  const goHome = async () => {
+    const sure = await ask({ title: 'Send Misty home now?', body: 'She stops what she is doing and drives back to her spot. An unfinished task is logged as aborted.', ok: 'Go home' });
+    if (sure) experimentCommand('go_home');
   };
   XL.title = h('div', { class: 'ttl', 'aria-live': 'polite' });
   XL.sub = h('div', { class: 'sub' });
@@ -214,6 +219,7 @@ function renderExperimentCard() {
   let [primary, others] = nextStep(x, allowed);
   if (primary && !allowed.has(primary)) primary = null;
   others = others.filter(c => allowed.has(c));
+  if (allowed.has('go_home') && !others.includes('go_home')) others.push('go_home');
   const sig = `${primary}|${others}`;
   if (XL.stepSig !== sig) {
     XL.stepSig = sig;

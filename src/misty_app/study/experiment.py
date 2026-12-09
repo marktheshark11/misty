@@ -106,6 +106,24 @@ class ExperimentRunner:
             self._exp_call(self.exp, lambda behaviour: behaviour.pause("STOP pressed"))
             self._sync_puzzle_pause(previous, self.exp.snapshot.get("state"))
 
+    def experiment_drive_ok(self) -> bool:
+        """True while the researcher may drive Misty by hand: the experiment is paused, or she stands next to the participant."""
+        if not self.experiment_live():
+            return False
+        snap = self.exp.snapshot
+        return snap.get("state") == State.PAUSED.value or bool(snap.get("nudge"))
+
+    def experiment_manual_drive(self, linear, angular):
+        """Joystick drive during the override: keep odometry's sign guards right and drop breadcrumbs, so the way home still holds."""
+        exp = self.exp
+        if not self.experiment_drive_ok():
+            return
+        linear = linear if isinstance(linear, (int, float)) else 0.0
+        angular = angular if isinstance(angular, (int, float)) else 0.0
+        with exp.lock:
+            exp.robot.odometry.note_drive(linear, angular)
+            exp.behaviour.navigator.record()
+
     def _sync_puzzle_pause(self, previous, current):
         if previous != State.PAUSED.value and current == State.PAUSED.value:
             if not self.puzzle_paused and not self.puzzle_ended:

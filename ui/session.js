@@ -333,10 +333,11 @@ function buildLive() {
   L.endBtn = h('button', { type: 'button', class: 'danger', onclick: endSession }, 'End session');
   L.foot.append(L.fP, L.fM, L.fC, L.fT, h('span', {}, 'Session ', L.fS), L.meter, L.lapBtn, h('span', { class: 'grow' }), L.endBtn);
 
-  L.nowCol = h('div', { class: 'col', 'aria-label': 'Now' }, buildExperimentCard(), banner, re, L.puzzleCard, L.notesCard, respCard, msCard);
+  L.nowCol = h('div', { class: 'col', 'aria-label': 'Now' }, buildExperimentCard(), h('div', { id: 's-drive' }), banner, re, L.puzzleCard, L.notesCard, respCard, msCard);
   L.tlCol = h('div', { class: 'col', 'aria-label': 'Timeline' }, tlCard);
   L.grid = h('div', { class: 'live' }, L.nowCol, L.tlCol, h('div', { class: 'col rail', 'aria-label': 'Cues and robot' }, cueCard, robotCard));
   root.append(h('div', { class: 'sgrow' }, L.grid, buildEvCard()), L.foot);
+  placeDrive();
   buildCueBoard();
 }
 

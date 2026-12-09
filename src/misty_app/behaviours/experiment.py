@@ -42,6 +42,8 @@ class State(StrEnum):
 
 APPROACH_STATES = (State.FINDING, State.APPROACHING)
 TASK_STATES = (State.TASK_ASK, State.TASK_RESPONSE, State.TASK_ACTIVE)
+# Standing next to the participant: the researcher may nudge her with the joystick.
+NUDGE_STATES = (State.GREETING, State.AWAITING_NAME, State.TASK_ASK, State.TASK_RESPONSE, State.TASK_ACTIVE, State.TASK_THANKS)
 
 
 class CommandRejected(Exception):
@@ -173,6 +175,8 @@ class ExperimentBehaviour:
             commands.append("confirm_name")
         if self.said and self._after_speech is None:  # never over her own protocol speech
             commands.append("say_again")
+        if not self.at_home and (state in NUDGE_STATES or (state is State.PAUSED and self._paused_from)):
+            commands.append("go_home")
         if state is State.PAUSED:
             paused_state = self._paused_from[0] if self._paused_from else None
             if paused_state:
@@ -264,6 +268,7 @@ class ExperimentBehaviour:
             "timer_started": self.timer_started,
             "leading": self.leading,
             "at_home": self.at_home,
+            "nudge": self.can_nudge,
             "last_line": self.last_line,
             "repeat_text": self._repeat_target()[1] if self.said else "",
             "said": [line["text"] for line in self.said],
@@ -273,6 +278,10 @@ class ExperimentBehaviour:
     @property
     def task(self):
         return self.config.tasks[self.order[self.task_index]]
+
+    @property
+    def can_nudge(self) -> bool:
+        return self.state in NUDGE_STATES and not self.at_home and not self.leading
 
     @property
     def tasks_left(self) -> bool:
@@ -344,6 +353,18 @@ class ExperimentBehaviour:
         self.navigator.set_home()
         self.interval.resume()
         self._arrive_home()
+
+    def _cmd_go_home(self):
+        """Drop what she is doing at the participant and drive back to her spot. An unfinished task counts as aborted."""
+        self._halt()
+        self._paused_from = None
+        self.response.clear()
+        self.interval.resume()
+        self.approach_delay.clear()
+        if self._trip == "task" and self.outcomes[self.task_index] is None:
+            self.outcomes[self.task_index] = "aborted"
+            self._log_task("outcome", outcome="aborted", source="go_home")
+        self._go_home()
 
     def _cmd_say_again(self, index=None):
         """Repeat a line she has said, the last one by default, when the participant did not hear it."""

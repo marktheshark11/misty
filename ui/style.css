@@ -625,3 +625,6 @@ progress { width: 160px; height: 8px; accent-color: var(--accent); }
 .xp-set { display: flex; flex-direction: column; gap: 10px; }
 .xp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 10px 14px; align-items: start; }
 .xp-grid.narrow { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+
+/* In the Session view the joystick is pointer-only: WASD is off there, so its hint is hidden. */
+#s-drive .hint { display: none; }

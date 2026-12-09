@@ -76,6 +76,7 @@ let cfg = {};
 const FEEL_DEFAULT = { maxDrive: 25, maxTurn: 30, headDur: 0.5 }; // matches approach_face.py MAX_SPEED / MAX_TURN
 const feel = () => cfg.feel || FEEL_DEFAULT;
 const locked = () => !!S.behaviour;
+const driveLocked = () => locked() && !S.driveOk; // the researcher may drive by hand while she stands at the participant or is paused
 const BEH = {
   main: ['Approach and greet', 'Scans for a face, drives up to ~2 m, waves, compliments, asks to be petted.'],
   main_remote: ['Approach and greet (laptop faces)', 'Same as above, but detects faces on this computer from Misty\'s camera stream.'],
@@ -229,7 +230,7 @@ const KEYMAP = { KeyW: [1, 0], ArrowUp: [1, 0], KeyS: [-1, 0], ArrowDown: [-1, 0
 
 function driveTick() {
   let lin = 0, ang = 0;
-  if (!locked()) {
+  if (!driveLocked()) {
     let l = stick.y, a = -stick.x; // misty: positive angular = turn left
     for (const k of drive.keys) { l += KEYMAP[k][0]; a += KEYMAP[k][1]; }
     lin = Math.round(clamp(l, -1, 1) * feel().maxDrive);
@@ -249,6 +250,15 @@ function driveTick() {
     drive.moving = false;
     post('drive/stop').catch(fail);
   }
+}
+
+// The drive panel lives in Setup and moves into the live Session view, so Misty can be nudged while the experiment is paused.
+const driveHome = document.createComment('drive panel home');
+$('.panel.drive').before(driveHome);
+function placeDrive() {
+  const dp = $('.panel.drive'), slot = MODE === 'session' && $('#s-drive');
+  if (slot) { if (dp.parentNode !== slot) slot.append(dp); }
+  else if (dp.previousSibling !== driveHome) driveHome.after(dp);
 }
 
 function releaseAll() {
@@ -276,7 +286,7 @@ function bindStick() {
     stick.id = null; stick.x = stick.y = 0; nub.style.transform = ''; el.classList.remove('drag'); driveTick();
   };
   el.addEventListener('pointerdown', e => {
-    if (locked() || stick.id != null) return; // one finger only
+    if (driveLocked() || stick.id != null) return; // one finger only
     stick.id = e.pointerId; el.setPointerCapture(e.pointerId); el.classList.add('drag'); move(e);
   });
   el.addEventListener('pointermove', e => { if (e.pointerId === stick.id) move(e); });
@@ -565,8 +575,8 @@ async function poll() {
       setWs(false); sens.tries = 0; wsConnect();
     }
     S.behaviours = d.behaviours || [];
-    const prev = S.behaviour; S.behaviour = d.behaviour || null;
-    if (prev !== S.behaviour) { releaseAll(); renderLock(); renderKnobBar(); }
+    const prev = S.behaviour, prevDrive = S.driveOk; S.behaviour = d.behaviour || null; S.driveOk = !!d.drive_ok;
+    if (prev !== S.behaviour || prevDrive !== S.driveOk) { releaseAll(); renderLock(); renderKnobBar(); }
     const key = S.behaviours.join() + '|' + S.behaviour;
     if (key !== behKey) { behKey = key; renderBehaviours(); }
     if (typeof d.next === 'number') {
@@ -591,8 +601,11 @@ function renderLog() {
 
 function renderLock() {
   const on = locked();
-  for (const el of $$('[data-lock]')) { el.hidden = !on; if (on) el.textContent = `Locked: ${behLabel(S.behaviour)} is running`; }
-  for (const el of $$('#stick, #pad')) el.setAttribute('aria-disabled', on);
+  for (const el of $$('[data-lock]')) {
+    const off = on && !(S.driveOk && el.closest('.drive')); // the drive panel stays usable while she is at the participant
+    el.hidden = !off; if (off) el.textContent = `Locked: ${behLabel(S.behaviour)} is running`;
+  }
+  $('#stick').setAttribute('aria-disabled', driveLocked()); $('#pad').setAttribute('aria-disabled', on);
   for (const el of $$('#roll, #head-centre, #arm-l, #arm-r, #wave')) el.disabled = on;
 }
 function renderBehaviours() {
@@ -867,6 +880,7 @@ function setMode(m, remember = true) {
   for (const b of $$('#mode button')) { b.setAttribute('aria-checked', b.dataset.mode === m); b.tabIndex = b.dataset.mode === m ? 0 : -1; }
   $('#mode').dataset.mode = m;
   if (remember) store.set('misty-mode', m);
+  placeDrive();
   if (m === 'setup') camKick();
   if (hooks.mode) hooks.mode(m);
 }

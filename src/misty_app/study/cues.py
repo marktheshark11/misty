@@ -206,6 +206,8 @@ class CueRunner:
 
     def proxy_filter(self, path, data):
         """Called by the /misty/ proxy: remembers volume; caps + timestamps drive commands during a session."""
+        if path == "drive/stop":
+            self.experiment_manual_drive(0, 0)
         try:
             d = json.loads(data) if data else None
         except ValueError:
@@ -216,10 +218,12 @@ class CueRunner:
             self.volume = d["Volume"]
         if self.sess and path in ("drive", "drive/time"):
             capped = self.cap_drive(d)
+            self.experiment_manual_drive(pick(capped, "LinearVelocity"), pick(capped, "AngularVelocity"))
             now = time.monotonic()
             self.last_drive = now
             linear = pick(capped, "LinearVelocity")
-            if not is_num(linear) or linear > 0:
+            # The front-distance stop is off while the researcher nudges her up to the participant; bumpers stay armed.
+            if (not is_num(linear) or linear > 0) and not self.experiment_drive_ok():
                 self.last_forward_drive = now
             return json.dumps(capped).encode()
         return data

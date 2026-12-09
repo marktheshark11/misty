@@ -193,7 +193,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def proxy(self, path, query):
         data = self.body()
-        if re.match(r"(drive|head|arms)", path) and path != "drive/stop" and running():
+        hand_drive = re.match(r"drive", path) and not pm.running() and study.experiment_drive_ok()
+        if re.match(r"(drive|head|arms)", path) and path != "drive/stop" and running() and not hand_drive:
             raise HttpError(409, f"locked: {running()} is running (only STOP / drive/stop is allowed)")
         data = study.proxy_filter(path, data)
         headers = {"Content-Type": self.headers["Content-Type"]} if self.headers.get("Content-Type") else {}
@@ -207,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
     def api_get_api_state(self, q):
         since = int(q.get("since", ["0"])[0] or 0)
         with lock:
-            return {"misty_ip": MISTY_IP, "behaviour": running(), "child_pid": pm.child_pid(), "behaviours": BEHAVIOURS,
+            return {"misty_ip": MISTY_IP, "behaviour": running(), "drive_ok": not pm.running() and study.experiment_drive_ok(), "child_pid": pm.child_pid(), "behaviours": BEHAVIOURS,
                     "log": [l for i, l in log if i >= since], "next": counter}
 
     def api_post_api_behaviour_start(self, q):

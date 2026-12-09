@@ -342,3 +342,99 @@ class TestExperimentConfig(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NudgeAndGoHomeTest(unittest.TestCase):
+    """At the participant the researcher may nudge her closer and send her home; the way home stays intact."""
+
+    def at_participant(self):
+        s = Session()
+        self.addCleanup(s.tearDown)
+        s.b.command("start")
+        s.b.command("start_now")                 # the 120 s wait is skipped
+        s.arrive(State.RETURNING)                # greeted, now driving home
+        s.come_home()
+        s.b.command("trigger_now")
+        s.arrive(State.TASK_ACTIVE)
+        return s
+
+    def test_can_be_nudged_at_the_participant_but_not_at_home_or_while_leading(self):
+        s = self.at_participant()
+        self.assertTrue(s.b.snapshot()["nudge"])
+        self.assertIn("go_home", s.b.allowed())
+        s.b.leading = True
+        self.assertFalse(s.b.snapshot()["nudge"])
+        s.b.leading = False
+        s.b.at_home = True
+        self.assertFalse(s.b.snapshot()["nudge"])
+        self.assertNotIn("go_home", s.b.allowed())
+
+    def test_go_home_aborts_the_task_and_drives_back(self):
+        s = self.at_participant()
+        returns = s.nav.returns
+        s.b.command("go_home")
+        self.assertIs(s.b.state, State.RETURNING)
+        self.assertEqual((s.b.outcomes[0], s.nav.returns), ("aborted", returns + 1))
+        self.assertFalse(s.b.snapshot()["nudge"])
+        s.come_home()
+        self.assertEqual(s.b.task_index, 1)
+
+    def test_go_home_is_refused_at_home(self):
+        s = Session()
+        self.addCleanup(s.tearDown)
+        with self.assertRaises(CommandRejected):
+            s.b.command("go_home")
+
+
+class ManualDriveWhilePausedTest(unittest.TestCase):
+    """Joystick drive during a pause must reach odometry and the breadcrumb trail, and only during a pause."""
+
+    def _runner(self, state):
+        import threading
+        from misty_app.study.experiment import ExperimentRunner
+        calls = []
+        exp = SimpleNamespace(
+            thread=object(), lock=threading.Lock(), snapshot={"state": state},
+            robot=SimpleNamespace(odometry=SimpleNamespace(note_drive=lambda l, a: calls.append(("drive", l, a)))),
+            behaviour=SimpleNamespace(navigator=SimpleNamespace(record=lambda: calls.append(("record",)))))
+        runner = ExperimentRunner()
+        runner.exp = exp
+        return runner, calls
+
+    def test_paused_drive_is_tracked(self):
+        runner, calls = self._runner(State.PAUSED.value)
+        runner.experiment_manual_drive(-15, None)
+        self.assertEqual(calls, [("drive", -15, 0.0), ("record",)])
+
+    def test_tracked_while_nudging_at_the_participant(self):
+        runner, calls = self._runner(State.TASK_ACTIVE.value)
+        runner.exp.snapshot["nudge"] = True
+        runner.experiment_manual_drive(15, 0)
+        self.assertEqual(calls, [("drive", 15, 0), ("record",)])
+
+    def test_ignored_while_she_drives_herself(self):
+        runner, calls = self._runner(State.RETURNING.value)
+        runner.experiment_manual_drive(15, 0)
+        self.assertEqual(calls, [])
+
+
+class ProxyFilterTest(unittest.TestCase):
+    """The 30 cm front stop must not be armed by joystick driving during the override, but the bumpers must."""
+
+    def drive(self, drive_ok):
+        import json
+        from misty_app.study.cues import CueRunner
+        fake = SimpleNamespace(sess=True, last_drive=-1e9, last_forward_drive=-1e9, volume=None,
+                               cap_drive=lambda d: d, experiment_manual_drive=lambda l, a: None,
+                               experiment_drive_ok=lambda: drive_ok)
+        CueRunner.proxy_filter(fake, "drive/time", json.dumps({"LinearVelocity": 15, "AngularVelocity": 0}).encode())
+        return fake
+
+    def test_override_arms_bumpers_only(self):
+        fake = self.drive(True)
+        self.assertGreater(fake.last_drive, 0)
+        self.assertLess(fake.last_forward_drive, 0)
+
+    def test_normal_forward_drive_arms_both(self):
+        fake = self.drive(False)
+        self.assertGreater(fake.last_forward_drive, 0)
